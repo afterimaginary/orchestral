@@ -1,6 +1,6 @@
 # Budget
 
-A run has one fleet token budget, `fleet_token_budget` in the policy. This page defines what counts against it.
+A run has one fleet token budget, `fleet_token_budget` in the policy, unless the policy sets it to `off`. This page defines what counts against it.
 
 ## What a run has used
 

@@ -13,6 +13,7 @@ use std::path::Path;
 use jiff::{SignedDuration, Timestamp};
 
 use crate::outcome::Failure;
+use crate::policy::TokenBudget;
 use crate::state::{Event, State, Store};
 use crate::watch;
 
@@ -56,8 +57,9 @@ pub fn due(
 }
 
 /// The heartbeat's line. The fleet's state lets the orchestrator check in
-/// without running anything.
-pub fn line(workers: usize, context: Option<f64>, budget: Option<(u64, u64)>) -> String {
+/// without running anything. `budget` is the run's usage and the policy's
+/// budget, and is left out when the budget is off.
+pub fn line(workers: usize, context: Option<f64>, budget: Option<(u64, TokenBudget)>) -> String {
     let mut parts = vec![match workers {
         1 => "1 worker open".to_owned(),
         n => format!("{n} workers open"),
@@ -65,7 +67,7 @@ pub fn line(workers: usize, context: Option<f64>, budget: Option<(u64, u64)>) ->
     if let Some(percent) = context {
         parts.push(format!("your context {percent:.0}%"));
     }
-    if let Some((used, budget)) = budget {
+    if let Some((used, TokenBudget::Tokens(budget))) = budget {
         parts.push(format!(
             "budget about {} of {}",
             millions(used),

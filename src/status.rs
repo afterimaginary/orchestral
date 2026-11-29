@@ -19,7 +19,7 @@ use crate::limits::{self, Limits};
 use crate::merge;
 use crate::observe::Observed;
 use crate::outcome::Failure;
-use crate::policy::Policy;
+use crate::policy::{Policy, TokenBudget};
 use crate::preview;
 use crate::sessions::{self, Activity, Agent};
 use crate::spawn::main_checkout;
@@ -94,7 +94,7 @@ pub struct PreviewStatus {
 pub struct Budget {
     /// Null when the usage couldn't be read.
     pub used: Option<Estimate>,
-    pub fleet_token_budget: u64,
+    pub fleet_token_budget: TokenBudget,
     pub run_started_at: Option<String>,
     /// What design proposals used this run: the finished ones and the open
     /// ones so far. Null when an open one's usage couldn't be read.
@@ -318,6 +318,7 @@ impl fmt::Display for Status {
             if self.paused { "paused" } else { "not paused" }
         )?;
         match (&self.budget.used, &self.budget.run_started_at) {
+            _ if self.budget.fleet_token_budget == TokenBudget::Off => writeln!(f, "Budget: off")?,
             (_, None) => writeln!(
                 f,
                 "Budget: no run has started; {} tokens per run",

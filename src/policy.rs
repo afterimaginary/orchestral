@@ -6,7 +6,10 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use serde::{Deserialize, Serialize};
+use std::fmt;
+
+use serde::de::{self, Unexpected};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::git::git;
 use crate::outcome::Failure;
@@ -34,7 +37,7 @@ pub struct Policy {
 pub struct Settings {
     pub workers: u32,
     pub plan_limit_percent: u8,
-    pub fleet_token_budget: u64,
+    pub fleet_token_budget: TokenBudget,
     pub default_model: String,
     pub default_effort: String,
     pub merge_method: MergeMethod,
@@ -48,6 +51,64 @@ pub struct Settings {
     pub preview: Option<Preview>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub review_command: Option<String>,
+}
+
+/// `fleet_token_budget`: the tokens the fleet may use in a run, or `off`
+/// for no limit.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum TokenBudget {
+    Tokens(u64),
+    Off,
+}
+
+impl TokenBudget {
+    /// The limit, or `None` when the budget is off.
+    pub fn limit(self) -> Option<u64> {
+        match self {
+            TokenBudget::Tokens(tokens) => Some(tokens),
+            TokenBudget::Off => None,
+        }
+    }
+}
+
+impl fmt::Display for TokenBudget {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            TokenBudget::Tokens(tokens) => write!(f, "{tokens}"),
+            TokenBudget::Off => f.write_str("off"),
+        }
+    }
+}
+
+impl Serialize for TokenBudget {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            TokenBudget::Tokens(tokens) => serializer.serialize_u64(*tokens),
+            TokenBudget::Off => serializer.serialize_str("off"),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for TokenBudget {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Visitor;
+        impl de::Visitor<'_> for Visitor {
+            type Value = TokenBudget;
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                f.write_str("a whole number of tokens or `off`")
+            }
+            fn visit_u64<E: de::Error>(self, tokens: u64) -> Result<TokenBudget, E> {
+                Ok(TokenBudget::Tokens(tokens))
+            }
+            fn visit_str<E: de::Error>(self, word: &str) -> Result<TokenBudget, E> {
+                match word {
+                    "off" => Ok(TokenBudget::Off),
+                    _ => Err(E::invalid_value(Unexpected::Str(word), &self)),
+                }
+            }
+        }
+        deserializer.deserialize_any(Visitor)
+    }
 }
 
 #[derive(Debug, PartialEq, Deserialize, Serialize)]
@@ -83,7 +144,7 @@ pub enum PreviewStart {
 struct Frontmatter {
     workers: Option<u32>,
     plan_limit_percent: Option<u8>,
-    fleet_token_budget: Option<u64>,
+    fleet_token_budget: Option<TokenBudget>,
     default_model: Option<String>,
     default_effort: Option<String>,
     merge_method: Option<MergeMethod>,
@@ -266,8 +327,10 @@ impl Policy {
         let invalid = |message: &str| Failure::Error(format!("{name} is invalid: {message}"));
         let front = merged.front;
         let fleet_token_budget = match front.fleet_token_budget {
-            Some(budget) if budget > 0 => budget,
-            Some(_) => return Err(invalid("`fleet_token_budget` has to be above 0")),
+            Some(TokenBudget::Tokens(0)) => {
+                return Err(invalid("`fleet_token_budget` has to be above 0"));
+            }
+            Some(budget) => budget,
             None => return Err(invalid("`fleet_token_budget` is required")),
         };
         let settings = Settings {
@@ -366,14 +429,14 @@ impl Layer {
 }
 
 impl std::fmt::Display for Policy {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         let sources: Vec<String> = self
             .sources
             .iter()
             .map(|path| path.display().to_string())
             .collect();
         writeln!(f, "From: {}", sources.join(", "))?;
-        let yaml = yaml_serde::to_string(&self.settings).map_err(|_| std::fmt::Error)?;
+        let yaml = yaml_serde::to_string(&self.settings).map_err(|_| fmt::Error)?;
         write!(f, "---\n{yaml}---")?;
         if !self.rules.is_empty() {
             write!(f, "\n{}", self.rules)?;
@@ -474,7 +537,7 @@ mod tests {
             Settings {
                 workers: 3,
                 plan_limit_percent: 85,
-                fleet_token_budget: 3_000_000,
+                fleet_token_budget: TokenBudget::Tokens(3_000_000),
                 default_model: "claude-opus-5-5".into(),
                 default_effort: "high".into(),
                 merge_method: MergeMethod::Squash,
@@ -617,8 +680,51 @@ review_command: Run the review checklist.
     }
 
     #[test]
+    fn a_budget_can_be_off() {
+        let settings = parse("fleet_token_budget: off\n").unwrap();
+
+        assert_eq!(settings.fleet_token_budget, TokenBudget::Off);
+        assert_eq!(settings.fleet_token_budget.limit(), None);
+        assert_eq!(settings.plan_limit_percent, 85);
+    }
+
+    #[test]
+    fn a_budget_that_s_off_prints_as_off() {
+        let policy = Policy::parse("---\nfleet_token_budget: off\n---\n", false).unwrap();
+
+        assert!(
+            policy.to_string().contains("\nfleet_token_budget: off\n"),
+            "{policy}"
+        );
+        assert_eq!(
+            serde_json::to_value(&policy.settings).unwrap()["fleet_token_budget"],
+            "off"
+        );
+    }
+
+    #[test]
+    fn a_repository_file_can_turn_the_global_budget_off() {
+        let global = "---\nfleet_token_budget: 1000\n---\n";
+        let repo = "---\nfleet_token_budget: off\n---\n";
+
+        let policy = Policy::layered(&[("global", global), ("repo", repo)], false).unwrap();
+
+        assert_eq!(policy.settings.fleet_token_budget, TokenBudget::Off);
+    }
+
+    #[test]
+    fn rejects_a_budget_word_other_than_off() {
+        let error = parse("fleet_token_budget: none\n").unwrap_err();
+
+        assert!(
+            error.contains("expected a whole number of tokens or `off`"),
+            "{error}"
+        );
+    }
+
+    #[test]
     fn rejects_an_invalid_budget() {
-        for budget in ["0", "-5", "lots", "1.5"] {
+        for budget in ["0", "-5", "lots", "1.5", "Off", "false", "~"] {
             let result = parse(&format!("fleet_token_budget: {budget}\n"));
 
             assert!(result.is_err(), "{budget} was accepted");
@@ -659,7 +765,10 @@ review_command: Run the review checklist.
 
         let policy = Policy::layered(&[("global", global), ("repo", repo)], false).unwrap();
 
-        assert_eq!(policy.settings.fleet_token_budget, 1000);
+        assert_eq!(
+            policy.settings.fleet_token_budget,
+            TokenBudget::Tokens(1000)
+        );
         assert_eq!(policy.settings.workers, 5);
         assert_eq!(
             policy.settings.preview.unwrap().start,
@@ -676,7 +785,7 @@ review_command: Run the review checklist.
                 .unwrap()
                 .settings
                 .fleet_token_budget,
-            7
+            TokenBudget::Tokens(7)
         );
 
         let Err(Failure::Error(message)) = Policy::layered(

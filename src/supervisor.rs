@@ -400,12 +400,10 @@ fn fleet_usage(store: &Store) -> Result<crate::budget::Estimate, Failure> {
 
 fn check_budget(store: &Store, used: &crate::budget::Estimate) -> Result<Option<String>, Failure> {
     let policy = Policy::load(&crate::spawn::main_checkout(store.dir())?)?;
-    pace::budget(
-        store,
-        used,
-        policy.settings.fleet_token_budget,
-        jiff::Timestamp::now(),
-    )
+    let Some(budget) = policy.settings.fleet_token_budget.limit() else {
+        return Ok(None);
+    };
+    pace::budget(store, used, budget, jiff::Timestamp::now())
 }
 
 fn check_plan_limits(store: &Store, limits: &limits::Limits) -> Result<Option<String>, Failure> {
