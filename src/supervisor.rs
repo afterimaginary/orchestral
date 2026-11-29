@@ -3,7 +3,8 @@
 //! window has passed.
 //!
 //! Every 2 seconds it checks the workers and records an event when one needs
-//! someone, and keeps the previews running; every minute it polls GitHub,
+//! someone, and keeps the previews running; every minute it reports busy
+//! workers whose transcripts stopped growing, polls GitHub,
 //! logs the fleet's usage, reminds the owner about workers waiting on them,
 //! and writes a heartbeat when one is due, and every 5 minutes it logs the plan
 //! windows. It keeps the machine awake while the fleet has work.
@@ -24,7 +25,7 @@ use crate::policy::Policy;
 use crate::state::Store;
 use crate::{
     gate, github, heartbeat, limits, merge, nag, observe, pace, preview, recover, route, sessions,
-    transcript,
+    stall, transcript,
 };
 
 /// How often the supervisor checks the workers and whether it can exit.
@@ -241,6 +242,8 @@ pub fn supervise(cwd: &Path, keepalive_hours: f64) -> Result<(), Failure> {
 struct Ticks {
     last_minute: Option<jiff::Timestamp>,
     last_five_minutes: Option<jiff::Timestamp>,
+    last_stall_check: Option<jiff::Timestamp>,
+    stalls: stall::Stalls,
     minute: Option<thread::JoinHandle<()>>,
     five_minutes: Option<thread::JoinHandle<()>>,
     previews: Option<thread::JoinHandle<()>>,
@@ -257,6 +260,19 @@ impl Ticks {
             }
             Err(err) => log(&format!("can't check the workers: {}", failure_text(&err))),
         }
+        let now = jiff::Timestamp::now();
+        // Every minute, after the workers' check: busy workers whose
+        // transcripts stopped growing.
+        if due(self.last_stall_check, now, MINUTE) {
+            self.last_stall_check = Some(now);
+            match stall::check(store, &mut self.stalls, now) {
+                Ok(texts) => texts.iter().for_each(|text| log(text)),
+                Err(err) => log(&format!(
+                    "can't check for stalled workers: {}",
+                    failure_text(&err)
+                )),
+            }
+        }
         // Every tick, on its own thread since a setup can take minutes:
         // previews.
         if finished(&self.previews) {
@@ -270,7 +286,6 @@ impl Ticks {
                 }
             }));
         }
-        let now = jiff::Timestamp::now();
         if due(self.last_minute, now, MINUTE) && finished(&self.minute) {
             self.last_minute = Some(now);
             // Every minute: GitHub, the fleet's usage this run, and a

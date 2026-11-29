@@ -28,6 +28,7 @@ pub mod route;
 pub mod sessions;
 pub mod setup;
 pub mod spawn;
+pub mod stall;
 pub mod state;
 pub mod status;
 pub mod stop;
