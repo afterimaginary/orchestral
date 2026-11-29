@@ -107,6 +107,13 @@ pub fn resume(cwd: &Path, name: &str) -> Result<Resumed, Failure> {
             fix: format!("send it a message, or run `orchestral stop {name}` first"),
         });
     }
+    // A stop that was interrupted leaves the worker stopping, which the
+    // supervisor skips, so watch the resumed session again.
+    store.update(|state| {
+        if state.observed.get(name) == Some(&Observed::Stopping) {
+            state.observed.insert(name.into(), Observed::Exited);
+        }
+    })?;
     // Any other flag starts a copy under a new id, and a bare resume keeps
     // the options the worker was started with.
     let output = Command::new("claude")

@@ -190,6 +190,28 @@ fn resume_is_a_bare_resume_of_the_session() {
 }
 
 #[test]
+fn resume_watches_a_worker_left_stopping_again() {
+    let repo = Repo::new();
+    let store = Store::for_repo(&repo.main).unwrap();
+    store
+        .update(|state| state.observed.insert("issue-12".into(), Observed::Stopping))
+        .unwrap();
+    repo.lists("background", None);
+    repo.stubs.respond(
+        "claude",
+        &["--bg"],
+        "backgrounded · 558b988a · app-issue-12 (idle — send a prompt to start)\n",
+        0,
+    );
+
+    let output = repo.run(&["resume", "issue-12"]);
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let state = store.read().unwrap();
+    assert_eq!(state.observed.get("issue-12"), Some(&Observed::Exited));
+}
+
+#[test]
 fn resume_refuses_a_running_worker() {
     let repo = Repo::new();
     repo.lists("background", Some(GONE_PID));
