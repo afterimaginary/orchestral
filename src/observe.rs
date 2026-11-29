@@ -11,8 +11,9 @@ use crate::outcome::Failure;
 use crate::sessions::{self, Record};
 use crate::state::{State, Store};
 
-/// How long a new worker's session has to write its session record. Until
-/// then, no live record means it's still starting, not that it exited.
+/// How long a new worker's session has to start. Until then, no live record
+/// means it's still starting, not that it exited, and an idle session is
+/// one that hasn't taken up its prompt yet.
 const START_GRACE: SignedDuration = SignedDuration::from_secs(60);
 
 /// What a worker's session is doing.
@@ -77,7 +78,7 @@ impl Change {
 /// worker that just became busy needs nothing, so only changes to idle,
 /// waiting or exited are returned, but every change is in `observations`.
 /// A worker created less than `START_GRACE` before `now` with no live
-/// record is still starting, so it isn't observed yet.
+/// record or an idle one is still starting, so it isn't observed yet.
 pub fn changes(
     state: &State,
     records: &[Record],
@@ -98,10 +99,12 @@ pub fn changes(
         let record = records
             .iter()
             .find(|record| record.name.as_deref() == Some(&worker.session_name) && alive(record));
-        if record.is_none() && starting(&worker.created_at, now) {
+        let observed = Observed::from_record(record);
+        if matches!(observed, Observed::Exited | Observed::Idle)
+            && starting(&worker.created_at, now)
+        {
             continue;
         }
-        let observed = Observed::from_record(record);
         if state.observed.get(name) == Some(&observed) {
             continue;
         }
