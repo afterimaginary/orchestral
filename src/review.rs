@@ -10,6 +10,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use crate::findings;
 use crate::github::{BLOCKED, gh_json, gh_output};
 use crate::outcome::Failure;
 use crate::spawn::main_checkout;
@@ -54,6 +55,8 @@ struct PrView {
     state: String,
     head_ref_oid: String,
     head_ref_name: String,
+    #[serde(default)]
+    body: String,
 }
 
 pub fn record(cwd: &Path, pr: u64, passed: bool, sha: &str) -> Result<Reviewed, Failure> {
@@ -68,7 +71,7 @@ pub fn record(cwd: &Path, pr: u64, passed: bool, sha: &str) -> Result<Reviewed, 
             "view",
             &pr.to_string(),
             "--json",
-            "state,headRefOid,headRefName",
+            "state,headRefOid,headRefName,body",
         ],
     )?;
     if view.state != "OPEN" {
@@ -82,6 +85,17 @@ pub fn record(cwd: &Path, pr: u64, passed: bool, sha: &str) -> Result<Reviewed, 
         return Err(Failure::Refused {
             reason: format!("PR #{pr}'s head is {}, not {sha}", short(&head)),
             fix: format!("review {} and record the verdict for it", short(&head)),
+        });
+    }
+    // A pass asks the orchestrator to decide the PR's findings, so they
+    // have to be written first, `None` included. Pending ones are fine.
+    if passed && let Err(problem) = findings::parse(&view.body) {
+        return Err(Failure::Refused {
+            reason: problem.to_string(),
+            fix: format!(
+                "end PR #{pr}'s body with a valid `{}` section, then record the pass again",
+                findings::HEADING
+            ),
         });
     }
     let state = store.read()?;
