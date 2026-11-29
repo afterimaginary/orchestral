@@ -143,7 +143,7 @@ fn a_dead_record_is_an_exit_and_an_unlaunched_worker_is_skipped() {
 }
 
 #[test]
-fn a_worker_still_starting_is_not_reported_as_exited() {
+fn a_worker_still_starting_is_not_reported_as_exited_or_idle() {
     // Created at midnight: still starting 30 seconds on, but not after a minute.
     let state = state(&[]);
     let starting: Timestamp = "2026-11-02T00:00:30Z".parse().unwrap();
@@ -162,12 +162,29 @@ fn a_worker_still_starting_is_not_reported_as_exited() {
         |_| true,
         starting,
     );
+    let (idle_after, _) = observe::changes(
+        &state,
+        &[record("issue-12", "idle", None)],
+        |_| true,
+        started,
+    );
+    let (waiting, _) = observe::changes(
+        &state,
+        &[record("issue-12", "waiting", Some("input needed"))],
+        |_| true,
+        starting,
+    );
     let (exited, _) = observe::changes(&state, &[], |_| true, started);
 
     assert!(changes.is_empty());
     assert!(observations.is_empty());
     assert!(dead.is_empty());
-    assert_eq!(idle, vec![change(Observed::Idle, None)]);
+    assert!(idle.is_empty());
+    assert_eq!(idle_after, vec![change(Observed::Idle, None)]);
+    assert_eq!(
+        waiting,
+        vec![change(Observed::Waiting, Some("input needed"))]
+    );
     assert_eq!(exited, vec![change(Observed::Exited, None)]);
 }
 
