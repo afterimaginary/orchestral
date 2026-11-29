@@ -112,7 +112,12 @@ fn stop_stops_a_running_background_worker() {
     assert!(repo.main.exists());
     // The supervisor doesn't report a stop as a session that exited.
     let state = Store::for_repo(&repo.main).unwrap().read().unwrap();
-    let (changes, _) = observe::changes(&state, &[], |_| false);
+    let (changes, _) = observe::changes(
+        &state,
+        &[],
+        |_| false,
+        "2026-11-02T12:00:00Z".parse().unwrap(),
+    );
     assert_eq!(changes, vec![]);
 }
 

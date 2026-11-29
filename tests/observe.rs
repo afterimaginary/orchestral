@@ -7,11 +7,19 @@ use std::process::{Child, Command};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use jiff::Timestamp;
 use orchestral::observe::{self, Change, Observed};
 use orchestral::sessions::{self, Record};
 use orchestral::state::{State, Store, Worker};
 use serde_json::json;
 use tempfile::TempDir;
+
+/// Long after the test workers were created, so none is still starting.
+const LATER: &str = "2026-11-02T12:00:00Z";
+
+fn later() -> Timestamp {
+    LATER.parse().unwrap()
+}
 
 fn worker(name: &str, job: Option<&str>) -> Worker {
     Worker {
@@ -66,13 +74,14 @@ fn going_idle_waiting_or_exiting_is_a_change() {
     let alive = |_: &Record| true;
     let busy = state(&[("issue-12", Observed::Busy)]);
 
-    let (idle, _) = observe::changes(&busy, &[record("issue-12", "idle", None)], alive);
+    let (idle, _) = observe::changes(&busy, &[record("issue-12", "idle", None)], alive, later());
     let (waiting, _) = observe::changes(
         &busy,
         &[record("issue-12", "waiting", Some("input needed"))],
         alive,
+        later(),
     );
-    let (exited, _) = observe::changes(&busy, &[], alive);
+    let (exited, _) = observe::changes(&busy, &[], alive, later());
 
     assert_eq!(idle, vec![change(Observed::Idle, None)]);
     assert_eq!(
@@ -96,6 +105,7 @@ fn becoming_busy_is_observed_without_a_change() {
         &state(&[("issue-12", Observed::Idle)]),
         &[record("issue-12", "busy", None)],
         |_| true,
+        later(),
     );
 
     assert!(changes.is_empty());
@@ -108,6 +118,7 @@ fn the_same_observation_again_is_no_change() {
         &state(&[("issue-12", Observed::Idle)]),
         &[record("issue-12", "idle", None)],
         |_| true,
+        later(),
     );
 
     assert!(changes.is_empty());
@@ -121,9 +132,43 @@ fn a_dead_record_is_an_exit_and_an_unlaunched_worker_is_skipped() {
         .workers
         .insert("issue-13".into(), worker("issue-13", None));
 
-    let (changes, _) = observe::changes(&state, &[record("issue-12", "busy", None)], |_| false);
+    let (changes, _) = observe::changes(
+        &state,
+        &[record("issue-12", "busy", None)],
+        |_| false,
+        later(),
+    );
 
     assert_eq!(changes, vec![change(Observed::Exited, None)]);
+}
+
+#[test]
+fn a_worker_still_starting_is_not_reported_as_exited() {
+    // Created at midnight: still starting 30 seconds on, but not after a minute.
+    let state = state(&[]);
+    let starting: Timestamp = "2026-11-02T00:00:30Z".parse().unwrap();
+    let started: Timestamp = "2026-11-02T00:01:00Z".parse().unwrap();
+
+    let (changes, observations) = observe::changes(&state, &[], |_| true, starting);
+    let (dead, _) = observe::changes(
+        &state,
+        &[record("issue-12", "busy", None)],
+        |_| false,
+        starting,
+    );
+    let (idle, _) = observe::changes(
+        &state,
+        &[record("issue-12", "idle", None)],
+        |_| true,
+        starting,
+    );
+    let (exited, _) = observe::changes(&state, &[], |_| true, started);
+
+    assert!(changes.is_empty());
+    assert!(observations.is_empty());
+    assert!(dead.is_empty());
+    assert_eq!(idle, vec![change(Observed::Idle, None)]);
+    assert_eq!(exited, vec![change(Observed::Exited, None)]);
 }
 
 /// A repository with one launched worker, a Claude config directory whose

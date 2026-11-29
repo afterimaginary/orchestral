@@ -112,7 +112,7 @@ fn a_lost_worker_is_reported_once_and_not_as_exited() {
     state.observed.insert("issue-12".into(), Observed::Lost);
 
     let again = recover::lost(&state, &[], NOW.parse().unwrap());
-    let (changes, observations) = observe::changes(&state, &[], |_| true);
+    let (changes, observations) = observe::changes(&state, &[], |_| true, NOW.parse().unwrap());
 
     assert!(again.is_empty());
     assert!(changes.is_empty());
