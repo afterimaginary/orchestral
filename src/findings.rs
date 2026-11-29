@@ -22,6 +22,18 @@ pub enum Outcome {
     Dropped(String),
 }
 
+/// The tag as it's written between the brackets, such as `issue #12`.
+impl fmt::Display for Outcome {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            Outcome::Pending => write!(f, "pending"),
+            Outcome::Issue(number) => write!(f, "issue #{number}"),
+            Outcome::Fixed => write!(f, "fixed"),
+            Outcome::Dropped(reason) => write!(f, "dropped: {reason}"),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Finding {
     pub outcome: Outcome,
