@@ -88,6 +88,10 @@ pub struct Pr {
     pub ci: Ci,
     /// Review ids already reported.
     pub reviews: BTreeSet<String>,
+    /// Whether GitHub reports it conflicting with its base. While GitHub
+    /// hasn't worked it out, it keeps the last poll's answer.
+    #[serde(default)]
+    pub conflicting: bool,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
@@ -362,7 +366,7 @@ fn fetch(
             "--limit",
             "200",
             "--json",
-            "number,title,isDraft,headRefName,headRefOid,statusCheckRollup,reviews",
+            "number,title,isDraft,headRefName,headRefOid,statusCheckRollup,reviews,mergeable",
         ],
     )?;
     let mut snapshot = Snapshot {
@@ -408,6 +412,12 @@ fn fetch(
             }
             reviews.insert(review.id);
         }
+        let conflicting = match pr.mergeable.as_str() {
+            "CONFLICTING" => true,
+            "MERGEABLE" => false,
+            // `UNKNOWN` while GitHub works it out, as after main moves.
+            _ => known.is_some_and(|known| known.conflicting),
+        };
         snapshot.prs.insert(
             pr.number,
             Pr {
@@ -417,6 +427,7 @@ fn fetch(
                 head: pr.head_ref_oid,
                 ci: ci(&pr.status_check_rollup),
                 reviews,
+                conflicting,
             },
         );
     }
@@ -588,6 +599,16 @@ fn changes(
             lines.push(match worker {
                 Some(_) => format!("{subject}: ready for review: its worker reviewed it"),
                 None => format!("{subject}: ready for review: decide what to do with it"),
+            });
+        }
+        // A ready PR that starts conflicting, or is ready while conflicting.
+        let conflicted_before = before.is_some_and(|before| !before.draft && before.conflicting);
+        if !pr.draft && pr.conflicting && !conflicted_before {
+            lines.push(match worker {
+                Some(worker) => {
+                    format!("{subject}: conflicts with main: have {worker} update it from main")
+                }
+                None => format!("{subject}: conflicts with main: decide who updates it from main"),
             });
         }
         // A result is new when it changed, or came from a new push.
@@ -858,6 +879,8 @@ struct GhPr {
     status_check_rollup: Vec<GhCheck>,
     #[serde(default)]
     reviews: Vec<GhReview>,
+    #[serde(default)]
+    mergeable: String,
 }
 
 #[derive(Deserialize)]
