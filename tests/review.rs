@@ -54,10 +54,22 @@ impl Repo {
         Repo { _dir: dir, main }
     }
 
-    /// Runs `review` with PR #40 at `head` in state `state`.
+    /// Runs `review` with PR #40 at `head` in state `state`, its body ending
+    /// with a valid Findings section.
     fn review(&self, args: &[&str], head: &str, state: &str) -> (Output, Stubs) {
+        self.review_with_body(args, head, state, "Fixes #12.\n\n## Findings\n\nNone\n")
+    }
+
+    fn review_with_body(
+        &self,
+        args: &[&str],
+        head: &str,
+        state: &str,
+        body: &str,
+    ) -> (Output, Stubs) {
         let stubs = Stubs::new();
-        let view = json!({"state": state, "headRefOid": head, "headRefName": "issue-12"});
+        let view =
+            json!({"state": state, "headRefOid": head, "headRefName": "issue-12", "body": body});
         stubs.respond("gh", &["pr", "view", "40"], &view.to_string(), 0);
         stubs.respond("gh", &["issue", "edit"], "", 0);
         let output = stubs
@@ -251,4 +263,54 @@ fn a_failed_label_edit_records_nothing() {
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(repo.store().read().unwrap().reviews[&40].failed, [FIRST]);
     assert_eq!(repo.events().len(), 1);
+}
+
+#[test]
+fn a_pass_without_a_valid_findings_section_is_refused() {
+    let repo = Repo::new();
+    for (body, problem) in [
+        ("Fixes #12.", "the PR body has no `## Findings` section"),
+        (
+            "Fixes #12.\n\n## Findings\n",
+            "the `## Findings` section is empty",
+        ),
+        (
+            "## Findings\n\n- [maybe] Slow seed script",
+            "`[maybe]` in `## Findings`",
+        ),
+    ] {
+        let (output, _) =
+            repo.review_with_body(&["40", "--pass", "--sha", FIRST], FIRST, "OPEN", body);
+
+        assert_eq!(output.status.code(), Some(2), "{body}");
+        assert!(stderr(&output).contains(problem), "{}", stderr(&output));
+    }
+    assert!(repo.store().read().unwrap().reviews.is_empty());
+    assert!(repo.events().is_empty());
+}
+
+#[test]
+fn a_pass_with_pending_findings_is_recorded() {
+    let repo = Repo::new();
+    let body = "## Findings\n\n- [pending] Slow seed script (scripts/seed.ts)\n";
+
+    let (output, _) = repo.review_with_body(&["40", "--pass", "--sha", FIRST], FIRST, "OPEN", body);
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert!(repo.store().read().unwrap().reviews[&40].passed);
+}
+
+#[test]
+fn a_fail_needs_no_findings_section() {
+    let repo = Repo::new();
+
+    let (output, _) = repo.review_with_body(
+        &["40", "--fail", "--sha", FIRST],
+        FIRST,
+        "OPEN",
+        "Fixes #12.",
+    );
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert!(!repo.store().read().unwrap().reviews[&40].passed);
 }

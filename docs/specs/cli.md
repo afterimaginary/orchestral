@@ -345,7 +345,7 @@ A failure refuses, exiting `2`, with why and the log's last 20 lines. `--json` p
 
 ### `orchestral review <pr> --pass|--fail --sha <sha> [--json]`
 
-Records the verdict of PR `<pr>`'s review on its head commit, in the state's `reviews`. The PR's author records it after reviewing the PR with a fresh subagent (ADR-0011), or a reviewer started with `--role reviewer` does when the PR has one. It refuses, exiting `2`, when the PR isn't open, when `<sha>` (at least 7 characters) isn't the PR's current head, or when the fleet has neither a worker on the PR's branch nor a reviewer for it. A verdict holds only for the commit it names.
+Records the verdict of PR `<pr>`'s review on its head commit, in the state's `reviews`. The PR's author records it after reviewing the PR with a fresh subagent (ADR-0011), or a reviewer started with `--role reviewer` does when the PR has one. It refuses, exiting `2`, when the PR isn't open, when `<sha>` (at least 7 characters) isn't the PR's current head, or when the fleet has neither a worker on the PR's branch nor a reviewer for it. A pass is also refused when the PR body's `## Findings` section is missing or invalid (see `docs/specs/findings.md`), since the pass asks the orchestrator to decide its findings; `[pending]` findings are fine. A verdict holds only for the commit it names.
 
 A failed verdict on a commit that hasn't failed before is a round. On the second round, it adds the `blocked` label to the PR's issue, creating the label if the repository lacks it, and the fleet moves on. The label is added before anything is recorded, so when it fails the verdict can be recorded again. It records one `pr` event:
 

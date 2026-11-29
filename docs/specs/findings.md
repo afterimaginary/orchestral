@@ -39,6 +39,6 @@ The check passes when the section is `None` or every finding has a decided outco
 
 ## Who does what
 
-- Workers report out-of-scope problems and review findings they declined as `[pending]`, and write `None` when there are none. The worker prompt gives them the section to end every PR body with.
+- Workers report out-of-scope problems and review findings they declined as `[pending]`, and write `None` when there are none. The worker prompt gives them the section to end every PR body with. `orchestral review --pass` refuses until the section is there and parses, `[pending]` findings included, so the orchestrator always has findings to decide.
 - The orchestrator decides each finding once the review passes, and rewrites its tag in the PR body. Doubt goes to a backlog issue labelled `untriaged` and `priority:low`, which waits for the owner's approval like any proposed work, and a finding is dropped only when it has no user impact. A bug is a blocker to fix now, an `untriaged` `bug` issue for later, or a recorded drop.
 - Milestone and final summaries list every drop with its reason, so the owner can promote one.
