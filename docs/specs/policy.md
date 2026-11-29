@@ -32,7 +32,7 @@ The repository's own files are read only for `CONTRIBUTING.md`, below. A policy 
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `fleet_token_budget` | none, required | Tokens the whole fleet may use in a run. A whole number above 0. |
+| `fleet_token_budget` | none, required | Tokens the whole fleet may use in a run: a whole number above 0, or `off` for no budget. With `off`, spawn never refuses for the budget, the supervisor never records a `budget` event, and heartbeats and `status` show no budget. `plan_limit_percent` and `workers` still apply. It has no default, so a policy says which it wants. |
 | `workers` | `3` | Most workers the fleet may have at once, reviewers started with `--role reviewer` included. Every recorded worker counts, stopped or not, until it's cleaned up, since a stopped one can be resumed. |
 | `plan_limit_percent` | `85` | Plan usage, in percent, at or past which no new session starts. Any window counts. |
 | `default_model` | `claude-opus-5-5` | Model for a session that doesn't name one. |
@@ -58,7 +58,7 @@ Every command that reads the policy fails with exit `1` when either file:
 - has a value of the wrong type, or a `merge_method` not listed,
 - has a `preview` with both `run` and `url`, or with neither,
 
-or when neither file has a `fleet_token_budget`, or the one that applies isn't a whole number above 0.
+or when neither file has a `fleet_token_budget`, or the one that applies isn't `off` or a whole number above 0.
 
 ## Who can change it
 

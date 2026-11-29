@@ -499,6 +499,50 @@ impl Repo {
             .unwrap()
     }
 
+    /// Starts a run with a worker whose transcript holds about 3,011 tokens
+    /// since the run started, over the default policy's 1,000.
+    fn run_over_budget(&self) {
+        const SESSION: &str = "00000000-0000-4000-8000-00000000b002";
+        let worktree = self.main.join(".claude/worktrees/issue-11");
+        let projects = self
+            .config()
+            .join("projects")
+            .join(orchestral::transcript::project_dir_name(&worktree));
+        fs::create_dir_all(&projects).unwrap();
+        fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/claude/2.1.314/fleet")
+                .join(format!("{SESSION}.jsonl")),
+            projects.join(format!("{SESSION}.jsonl")),
+        )
+        .unwrap();
+        self.store()
+            .update(|state| {
+                state.run_started_at = Some("2026-11-02T00:00:00Z".into());
+                state.workers.insert(
+                    "issue-11".into(),
+                    orchestral::state::Worker {
+                        session_name: "app-issue-11".into(),
+                        issue: 11,
+                        model: "claude-sonnet-5-5".into(),
+                        effort: "medium".into(),
+                        worktree: worktree.clone(),
+                        branch: "issue-11".into(),
+                        job_id: Some("job11".into()),
+                        review_of: None,
+                        created_at: "2026-11-02T00:00:01Z".into(),
+                    },
+                );
+            })
+            .unwrap();
+        self.stubs.respond(
+            "claude",
+            &["agents"],
+            &json!([{"id": "job11", "sessionId": SESSION, "cwd": worktree}]).to_string(),
+            0,
+        );
+    }
+
     /// Replaces the policy's settings, keeping the budget.
     fn policy(&self, settings: &str) {
         self.stubs.write_policy(&format!(
@@ -629,49 +673,26 @@ fn a_wound_down_fleet_with_unreadable_limits_is_refused() {
 }
 
 #[test]
-fn a_run_over_its_fleet_budget_is_refused() {
-    const SESSION: &str = "00000000-0000-4000-8000-00000000b002";
+fn the_plan_limit_applies_with_the_budget_off() {
     let repo = Repo::new();
-    // A worker whose transcript holds about 3,011 tokens since the run
-    // started, over the policy's 1,000.
-    let worktree = repo.main.join(".claude/worktrees/issue-11");
-    let projects = repo
-        .config()
-        .join("projects")
-        .join(orchestral::transcript::project_dir_name(&worktree));
-    fs::create_dir_all(&projects).unwrap();
-    fs::copy(
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/claude/2.1.314/fleet")
-            .join(format!("{SESSION}.jsonl")),
-        projects.join(format!("{SESSION}.jsonl")),
-    )
-    .unwrap();
-    repo.store()
-        .update(|state| {
-            state.run_started_at = Some("2026-11-02T00:00:00Z".into());
-            state.workers.insert(
-                "issue-11".into(),
-                orchestral::state::Worker {
-                    session_name: "app-issue-11".into(),
-                    issue: 11,
-                    model: "claude-sonnet-5-5".into(),
-                    effort: "medium".into(),
-                    worktree: worktree.clone(),
-                    branch: "issue-11".into(),
-                    job_id: Some("job11".into()),
-                    review_of: None,
-                    created_at: "2026-11-02T00:00:01Z".into(),
-                },
-            );
-        })
-        .unwrap();
-    repo.stubs.respond(
-        "claude",
-        &["agents"],
-        &json!([{"id": "job11", "sessionId": SESSION, "cwd": worktree}]).to_string(),
-        0,
+    repo.stubs
+        .write_policy("---\nfleet_token_budget: off\nplan_limit_percent: 80\n---\n");
+    repo.usage("Current week (all models): 80% used · resets Nov 4 at 1pm (Europe/Berlin)\n");
+    repo.launches(STARTED, 0);
+
+    let output = repo.spawn(&["issue-12", "--issue", "12", "--prompt", "Go."]);
+
+    assert_refused(
+        &output,
+        "the week (all models) window is 80% used, at or past plan_limit_percent (80%)",
+        "wait until it resets at Nov 4 at 1:00pm CET",
     );
+}
+
+#[test]
+fn a_run_over_its_fleet_budget_is_refused() {
+    let repo = Repo::new();
+    repo.run_over_budget();
     repo.launches(STARTED, 0);
 
     let output = repo.spawn(&["issue-12", "--issue", "12", "--prompt", "Go."]);
@@ -682,6 +703,20 @@ fn a_run_over_its_fleet_budget_is_refused() {
         "ask the owner to raise fleet_token_budget in the policy",
     );
     assert!(repo.bg_calls().is_empty());
+}
+
+#[test]
+fn a_budget_that_s_off_never_refuses() {
+    let repo = Repo::new();
+    repo.run_over_budget();
+    repo.stubs
+        .write_policy("---\nfleet_token_budget: off\n---\n");
+    repo.launches(STARTED, 0);
+
+    let output = repo.spawn(&["issue-12", "--issue", "12", "--prompt", "Go."]);
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(repo.bg_calls().len(), 1);
 }
 
 #[test]
