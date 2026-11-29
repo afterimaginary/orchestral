@@ -52,6 +52,9 @@ pub struct WorkerStatus {
     pub draft: bool,
     /// Who merges that PR: the owner's until it's routed elsewhere.
     pub route: Option<MergeRoute>,
+    /// Whether the orchestrator routed that PR. One it didn't is the
+    /// owner's, though nobody decided so.
+    pub routed: bool,
     /// Whether the owner was asked to merge that PR.
     pub asked_owner: bool,
     pub session_name: String,
@@ -208,6 +211,7 @@ fn workers(
                 pr: pr.map(|(_, number, _)| *number),
                 draft: pr.is_some_and(|(_, _, draft)| *draft),
                 route: pr.map(|(_, number, _)| merge::route(state, *number)),
+                routed: pr.is_some_and(|(_, number, _)| state.routes.contains_key(number)),
                 asked_owner: pr.is_some_and(|(_, number, _)| state.asked.contains(number)),
                 session_name: worker.session_name.clone(),
                 session: match agent {
@@ -389,6 +393,7 @@ impl fmt::Display for WorkerStatus {
             match self.route {
                 _ if self.asked_owner => write!(f, ", ready for you to merge")?,
                 Some(MergeRoute::Supervisor) => write!(f, ", the supervisor merges")?,
+                _ if !self.routed => write!(f, ", not routed, so the owner merges")?,
                 _ => write!(f, ", the owner merges")?,
             }
         }

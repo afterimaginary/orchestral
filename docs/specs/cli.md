@@ -95,7 +95,7 @@ One view of the fleet: whether it's paused, the run's budget, the plan windows f
 
 For each worker it shows:
 
-- its issue, and the open PR whose head is the worker's branch, marked `(draft)` while it is one, then `ready for you to merge` once the owner was asked to merge it, or else who merges it: `the owner merges`, which is every PR not routed elsewhere, or `the supervisor merges`,
+- its issue, and the open PR whose head is the worker's branch, marked `(draft)` while it is one, then `ready for you to merge` once the owner was asked to merge it, or else who merges it: `the supervisor merges`, `the owner merges` when it was routed to the owner, or `not routed, so the owner merges` when the orchestrator never routed it, since a PR without a route is the owner's,
 - its session: `lost` when the supervisor found it can't be resumed, or else `running` when `claude agents --json --all` lists it with a pid, `stopped` when it's listed without one, or `unknown`,
 - what the session is doing, from `waitingFor` first, then `state`,
 - its context size and cache state, from its transcript (see [Claude Code internals](claude-code-internals.md)), and
@@ -127,7 +127,7 @@ Before a run has started, the budget line reads `Budget: no run has started; <n>
 | Field | Meaning |
 | --- | --- |
 | `paused` | Whether the fleet is paused (`orchestral pause`). |
-| `workers[]` | `name`, `issue`, `pr` (or null), `route` (`human` or `supervisor`, and null with no PR), `asked_owner` (whether the owner was asked to merge the PR), `session_name`, `session`, `activity` (`working`, `waiting`, `done`, `failed` or `unknown`), `waiting_for` (`waitingFor`, or `blocked` when the session's `state` is `blocked`, or null), `context` (or null), `wake_cost` (`{"estimated_tokens": n}`, or null), `proposing`, and `proposal_used` (`{"estimated_tokens": n}`, or null). |
+| `workers[]` | `name`, `issue`, `pr` (or null), `route` (`human` or `supervisor`, and null with no PR), `routed` (whether the PR has a route in the state's `routes`, and false with no PR), `asked_owner` (whether the owner was asked to merge the PR), `session_name`, `session`, `activity` (`working`, `waiting`, `done`, `failed` or `unknown`), `waiting_for` (`waitingFor`, or `blocked` when the session's `state` is `blocked`, or null), `context` (or null), `wake_cost` (`{"estimated_tokens": n}`, or null), `proposing`, and `proposal_used` (`{"estimated_tokens": n}`, or null). |
 | `workers[].context` | `tokens`, `model`, `identity`, `window`, `percent`, `last_request_at`, `compactions` (each `at` and `post_tokens`), `cache_ttl` in seconds and `warm`, as defined in [Claude Code internals](claude-code-internals.md). |
 | `worker_cap` | The policy's `workers`. |
 | `limits` | The output of `orchestral limits --json`. |
