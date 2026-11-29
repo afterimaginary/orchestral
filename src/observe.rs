@@ -4,11 +4,16 @@
 //! The last observation of each worker is kept in the state, so a restarted
 //! supervisor carries on from it rather than reporting everything again.
 
+use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
 use crate::outcome::Failure;
 use crate::sessions::{self, Record};
 use crate::state::{State, Store};
+
+/// How long a new worker's session has to write its session record. Until
+/// then, no live record means it's still starting, not that it exited.
+const START_GRACE: SignedDuration = SignedDuration::from_secs(60);
 
 /// What a worker's session is doing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -71,10 +76,13 @@ impl Change {
 /// Compares each launched worker's session with its last observation. A
 /// worker that just became busy needs nothing, so only changes to idle,
 /// waiting or exited are returned, but every change is in `observations`.
+/// A worker created less than `START_GRACE` before `now` with no live
+/// record is still starting, so it isn't observed yet.
 pub fn changes(
     state: &State,
     records: &[Record],
     alive: impl Fn(&Record) -> bool,
+    now: Timestamp,
 ) -> (Vec<Change>, Vec<(String, Observed)>) {
     let mut changes = Vec::new();
     let mut observations = Vec::new();
@@ -90,6 +98,9 @@ pub fn changes(
         let record = records
             .iter()
             .find(|record| record.name.as_deref() == Some(&worker.session_name) && alive(record));
+        if record.is_none() && starting(&worker.created_at, now) {
+            continue;
+        }
         let observed = Observed::from_record(record);
         if state.observed.get(name) == Some(&observed) {
             continue;
@@ -106,6 +117,13 @@ pub fn changes(
     (changes, observations)
 }
 
+/// Whether a worker created at `created_at` is within its start grace.
+fn starting(created_at: &str, now: Timestamp) -> bool {
+    created_at
+        .parse::<Timestamp>()
+        .is_ok_and(|created| now.duration_since(created) < START_GRACE)
+}
+
 /// One check: reads the state and the session records, records an event for
 /// each change, then saves the observations. Events are recorded first, so a
 /// crash in between repeats an event rather than losing it.
@@ -115,13 +133,19 @@ pub fn check(store: &Store) -> Result<Vec<Change>, Failure> {
         Some(dir) => sessions::read_records(&dir)?,
         None => Vec::new(),
     };
-    let now_ms = jiff::Timestamp::now().as_millisecond();
-    let (changes, observations) = changes(&state, &records, |record| {
-        sessions::process(record.pid)
-            .ok()
-            .flatten()
-            .is_some_and(|process| sessions::is_alive(record, Some(&process), now_ms))
-    });
+    let now = Timestamp::now();
+    let now_ms = now.as_millisecond();
+    let (changes, observations) = changes(
+        &state,
+        &records,
+        |record| {
+            sessions::process(record.pid)
+                .ok()
+                .flatten()
+                .is_some_and(|process| sessions::is_alive(record, Some(&process), now_ms))
+        },
+        now,
+    );
     for change in &changes {
         store.record("worker", &change.text())?;
     }

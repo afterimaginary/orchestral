@@ -114,6 +114,8 @@ Each command goes alone on the first line of a PR comment. An `/approve` covers 
 
 The supervisor merges a PR without your `/approve` only when the orchestrator routes it there, which needs `supervisor_merges: true` in the policy and a change you wouldn't need to see, such as an internal refactor. Changes to `.github/` always come to you. When the repository has a `CONTRIBUTING.md`, `supervisor_merges` defaults to off.
 
+Either way, a PR merges only once a CI check on it has succeeded. For a repository without CI, set `require_ci: false` in the policy: a PR with no checks can then merge, while a failed or running check still holds it back.
+
 ## Keep an eye on it
 
 Ask the orchestrator in plain words, and it runs these by the plugin's full path. To run one yourself, use the full path from [Set up a project](#set-up-a-project).
