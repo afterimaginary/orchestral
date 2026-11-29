@@ -152,6 +152,7 @@ pub fn evaluate(pr: &Pr, state: &State, settings: &Settings) -> MergeCheck {
         "CI passed",
         match pr.ci {
             Ci::Passed => None,
+            Ci::None if !settings.require_ci => None,
             Ci::None => Some("no check has succeeded".into()),
             Ci::Pending => Some("checks are still running".into()),
             Ci::Failed => Some("a check failed".into()),
@@ -207,6 +208,12 @@ pub fn evaluate(pr: &Pr, state: &State, settings: &Settings) -> MergeCheck {
     }
 }
 
+/// Whether `ci` meets the "CI passed" condition. With `require_ci` off, a PR
+/// with no successful check passes as long as none failed or is pending.
+pub(crate) fn ci_passes(ci: Ci, settings: &Settings) -> bool {
+    ci == Ci::Passed || (ci == Ci::None && !settings.require_ci)
+}
+
 /// A PR's route. With no record, it's the owner's.
 pub fn route(state: &State, pr: u64) -> MergeRoute {
     state
@@ -240,7 +247,7 @@ pub fn merge_ready(store: &Store, gh: &Path, config: &Path) -> Result<Vec<String
             !state.paused
                 && !state.holds.contains(number)
                 && !pr.draft
-                && pr.ci == Ci::Passed
+                && ci_passes(pr.ci, &settings)
                 && reviewed
                 && (approved || supervised)
         })

@@ -9,7 +9,7 @@ use std::path::Path;
 
 use serde::Serialize;
 
-use crate::github::{self, Ci, ESCALATION, gh_json, gh_output};
+use crate::github::{self, ESCALATION, gh_json, gh_output};
 use crate::merge::{self, HARD_CHECKED};
 use crate::outcome::Failure;
 use crate::policy::Policy;
@@ -138,10 +138,11 @@ pub fn ask_owner(store: &Store, gh: &Path, config: &Path) -> Result<Vec<String>,
     };
     let main = main_checkout(store.dir())?;
     let state = store.read()?;
+    let settings = Policy::load_from(config, &main)?.settings;
     // What the snapshot shows without asking GitHub again.
     let ready = |number: u64, pr: &github::Pr| {
         !pr.draft
-            && pr.ci == Ci::Passed
+            && merge::ci_passes(pr.ci, &settings)
             && merge::route(&state, number) == MergeRoute::Human
             && state
                 .reviews
@@ -161,7 +162,6 @@ pub fn ask_owner(store: &Store, gh: &Path, config: &Path) -> Result<Vec<String>,
     let mut lines = Vec::new();
     let mut asked = Vec::new();
     if !candidates.is_empty() {
-        let settings = Policy::load_from(config, &main)?.settings;
         for number in candidates {
             let labelled = merge::read_pr(gh, &main, number).and_then(|pr| {
                 if !merge::evaluate(&pr, &state, &settings).waits_on_owner() {

@@ -39,6 +39,9 @@ pub struct Settings {
     pub default_effort: String,
     pub merge_method: MergeMethod,
     pub supervisor_merges: bool,
+    /// Whether a PR needs a successful check to merge. Off, a PR with no
+    /// checks passes, but a failed or pending one still blocks it.
+    pub require_ci: bool,
     pub design_variants: u32,
     pub nag_minutes: Vec<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -85,6 +88,7 @@ struct Frontmatter {
     default_effort: Option<String>,
     merge_method: Option<MergeMethod>,
     supervisor_merges: Option<bool>,
+    require_ci: Option<bool>,
     design_variants: Option<u32>,
     nag_minutes: Option<Vec<u32>>,
     preview: Option<PreviewFrontmatter>,
@@ -276,6 +280,7 @@ impl Policy {
             default_effort: front.default_effort.unwrap_or_else(|| "high".into()),
             merge_method: front.merge_method.unwrap_or(MergeMethod::Squash),
             supervisor_merges: front.supervisor_merges.unwrap_or(!has_contributing),
+            require_ci: front.require_ci.unwrap_or(true),
             design_variants: front.design_variants.unwrap_or(4),
             nag_minutes: front
                 .nag_minutes
@@ -348,6 +353,7 @@ impl Layer {
                 default_effort: top.default_effort.or(base_front.default_effort),
                 merge_method: top.merge_method.or(base_front.merge_method),
                 supervisor_merges: top.supervisor_merges.or(base_front.supervisor_merges),
+                require_ci: top.require_ci.or(base_front.require_ci),
                 design_variants: top.design_variants.or(base_front.design_variants),
                 nag_minutes: top.nag_minutes.or(base_front.nag_minutes),
                 preview: None,
@@ -473,6 +479,7 @@ mod tests {
                 default_effort: "high".into(),
                 merge_method: MergeMethod::Squash,
                 supervisor_merges: true,
+                require_ci: true,
                 design_variants: 4,
                 nag_minutes: vec![15, 30, 60, 120, 240],
                 preview: None,
@@ -529,6 +536,7 @@ default_model: claude-sonnet-5-5
 default_effort: medium
 merge_method: rebase
 supervisor_merges: false
+require_ci: false
 design_variants: 2
 nag_minutes: [10, 20]
 preview:
@@ -542,6 +550,7 @@ review_command: Run the review checklist.
 
         assert_eq!(settings.workers, 2);
         assert_eq!(settings.merge_method, MergeMethod::Rebase);
+        assert!(!settings.require_ci);
         assert_eq!(settings.nag_minutes, [10, 20]);
         assert_eq!(
             settings.preview,
