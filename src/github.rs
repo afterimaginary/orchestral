@@ -17,6 +17,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::commands::{self, Polls, Request};
+use crate::findings;
 use crate::outcome::Failure;
 use crate::state::{State, Store};
 
@@ -92,6 +93,11 @@ pub struct Pr {
     /// hasn't worked it out, it keeps the last poll's answer.
     #[serde(default)]
     pub conflicting: bool,
+    /// The decided findings in its body, text to tag, so one put back to
+    /// `[pending]` is reported. A body whose section doesn't parse keeps the
+    /// last poll's.
+    #[serde(default)]
+    pub decided: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
@@ -300,6 +306,16 @@ fn escalations(old: Option<&Snapshot>, new: &Snapshot, worked: &BTreeSet<u64>) -
 struct Fetched {
     snapshot: Snapshot,
     comments: Vec<Comment>,
+    undecided: Vec<Undecided>,
+}
+
+/// A finding the last poll saw decided that a PR body has back as
+/// `[pending]`, as when a worker rewrites the body from its own copy.
+struct Undecided {
+    pr: u64,
+    text: String,
+    /// Its tag before, such as `issue #12`.
+    tag: String,
 }
 
 /// A new comment or review.
@@ -366,7 +382,7 @@ fn fetch(
             "--limit",
             "200",
             "--json",
-            "number,title,isDraft,headRefName,headRefOid,statusCheckRollup,reviews,mergeable",
+            "number,title,isDraft,headRefName,headRefOid,statusCheckRollup,reviews,mergeable,body",
         ],
     )?;
     let mut snapshot = Snapshot {
@@ -374,6 +390,7 @@ fn fetch(
         ..Snapshot::default()
     };
     let mut comments = Vec::new();
+    let mut undecided = Vec::new();
     for issue in issues {
         snapshot.issues.insert(
             issue.number,
@@ -418,6 +435,30 @@ fn fetch(
             // `UNKNOWN` while GitHub works it out, as after main moves.
             _ => known.is_some_and(|known| known.conflicting),
         };
+        let decided_before = known.map(|known| known.decided.clone()).unwrap_or_default();
+        let decided = match findings::parse(&pr.body) {
+            Ok(found) => {
+                let mut decided = BTreeMap::new();
+                for finding in found {
+                    match finding.outcome {
+                        findings::Outcome::Pending => {
+                            if let Some(tag) = decided_before.get(&finding.text) {
+                                undecided.push(Undecided {
+                                    pr: pr.number,
+                                    text: finding.text,
+                                    tag: tag.clone(),
+                                });
+                            }
+                        }
+                        outcome => {
+                            decided.insert(finding.text, outcome.to_string());
+                        }
+                    }
+                }
+                decided
+            }
+            Err(_) => decided_before,
+        };
         snapshot.prs.insert(
             pr.number,
             Pr {
@@ -428,6 +469,7 @@ fn fetch(
                 ci: ci(&pr.status_check_rollup),
                 reviews,
                 conflicting,
+                decided,
             },
         );
     }
@@ -511,7 +553,11 @@ fn fetch(
             add("r", comment, true);
         }
     }
-    Ok(Fetched { snapshot, comments })
+    Ok(Fetched {
+        snapshot,
+        comments,
+        undecided,
+    })
 }
 
 /// The event lines between the last snapshot and this poll.
@@ -625,6 +671,21 @@ fn changes(
                 _ => {}
             }
         }
+    }
+    for undecided in &new.undecided {
+        let pr = &new.snapshot.prs[&undecided.pr];
+        let worker = worker_for_branch(&pr.branch);
+        let subject = pr_subject(undecided.pr, pr, worker);
+        let action = match worker {
+            Some(worker) => {
+                format!("restore its tag, and tell {worker} to leave decided findings alone")
+            }
+            None => "restore its tag".to_owned(),
+        };
+        lines.push(format!(
+            "{subject}: finding \"{}\" went back to [pending] from [{}]: {action}",
+            undecided.text, undecided.tag
+        ));
     }
     for (number, pr) in &old.prs {
         if new.snapshot.prs.contains_key(number) {
@@ -881,6 +942,8 @@ struct GhPr {
     reviews: Vec<GhReview>,
     #[serde(default)]
     mergeable: String,
+    #[serde(default)]
+    body: String,
 }
 
 #[derive(Deserialize)]

@@ -826,3 +826,65 @@ fn a_ready_pr_that_starts_conflicting_is_reported_once() {
         ]
     );
 }
+
+#[test]
+fn a_decided_finding_put_back_to_pending_is_reported_once() {
+    let repo = Repo::new();
+    let with_body = |body: &str| {
+        let mut github = baseline();
+        github.prs[0]["body"] = json!(body);
+        github.prs[1]["body"] = json!(body);
+        github
+    };
+    let reported = "Closes #12\n\n## Findings\n\n- [pending] Avatar upload has no size limit\n- [pending] Slow seed script\n";
+    let decided = "Closes #12\n\n## Findings\n\n- [issue #77] Avatar upload has no size limit\n- [dropped: no user impact] Slow seed script\n";
+    repo.poll(&with_body(reported));
+    let (lines, _) = repo.poll(&with_body(decided));
+    assert_eq!(lines, Vec::<String>::new());
+
+    // The worker rewrites its body from its own copy, and adds a finding.
+    let rewritten = format!("{reported}- [pending] A new one\n");
+    let (lines, _) = repo.poll(&with_body(&rewritten));
+    assert_eq!(
+        lines,
+        [
+            "pr #40 \"Add login\" (worker issue-12): finding \"Avatar upload has no size limit\" went back to [pending] from [issue #77]: restore its tag, and tell issue-12 to leave decided findings alone",
+            "pr #40 \"Add login\" (worker issue-12): finding \"Slow seed script\" went back to [pending] from [dropped: no user impact]: restore its tag, and tell issue-12 to leave decided findings alone",
+            "pr #41 \"Bump deps\" (branch deps): finding \"Avatar upload has no size limit\" went back to [pending] from [issue #77]: restore its tag",
+            "pr #41 \"Bump deps\" (branch deps): finding \"Slow seed script\" went back to [pending] from [dropped: no user impact]: restore its tag",
+        ]
+    );
+    assert_eq!(repo.events().len(), 4);
+
+    // Still pending at the next poll: not reported twice.
+    let (again, _) = repo.poll(&with_body(&rewritten));
+    assert_eq!(again, Vec::<String>::new());
+}
+
+#[test]
+fn a_body_that_does_not_parse_keeps_the_decisions_seen() {
+    let repo = Repo::new();
+    let with_body = |body: &str| {
+        let mut github = baseline();
+        github.prs[0]["body"] = json!(body);
+        github
+    };
+    repo.poll(&with_body(
+        "## Findings\n\n- [fixed] Off-by-one in pagination\n",
+    ));
+    // Mid-edit, the section is broken for a poll.
+    repo.poll(&with_body("## Findings\n\n"));
+    assert_eq!(
+        repo.snapshot().prs[&40].decided["Off-by-one in pagination"],
+        "fixed"
+    );
+    let (lines, _) = repo.poll(&with_body(
+        "## Findings\n\n- [pending] Off-by-one in pagination\n",
+    ));
+    assert_eq!(
+        lines,
+        [
+            "pr #40 \"Add login\" (worker issue-12): finding \"Off-by-one in pagination\" went back to [pending] from [fixed]: restore its tag, and tell issue-12 to leave decided findings alone"
+        ]
+    );
+}
