@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::process::{Command, Output};
 
 use common::Stubs;
-use orchestral::observe;
+use orchestral::observe::{self, Observed};
 use orchestral::state::{Store, Worker};
 use serde_json::json;
 use tempfile::TempDir;
@@ -122,6 +122,20 @@ fn stop_stops_a_running_background_worker() {
 }
 
 #[test]
+fn a_failed_stop_leaves_the_worker_watched() {
+    let repo = Repo::new();
+    repo.lists("background", Some(GONE_PID));
+    repo.stubs.respond("claude", &["stop"], "", 1);
+
+    let output = repo.run(&["stop", "issue-12"]);
+
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    // Not left stopping, which the supervisor would skip for good.
+    let state = Store::for_repo(&repo.main).unwrap().read().unwrap();
+    assert_eq!(state.observed.get("issue-12"), Some(&Observed::Exited));
+}
+
+#[test]
 fn stop_never_touches_an_interactive_session() {
     let repo = Repo::new();
     repo.lists("interactive", Some(GONE_PID));
@@ -173,6 +187,28 @@ fn resume_is_a_bare_resume_of_the_session() {
         String::from_utf8_lossy(&output.stdout),
         "Resumed issue-12 (job 558b988a). It's idle until it gets a message.\n"
     );
+}
+
+#[test]
+fn resume_watches_a_worker_left_stopping_again() {
+    let repo = Repo::new();
+    let store = Store::for_repo(&repo.main).unwrap();
+    store
+        .update(|state| state.observed.insert("issue-12".into(), Observed::Stopping))
+        .unwrap();
+    repo.lists("background", None);
+    repo.stubs.respond(
+        "claude",
+        &["--bg"],
+        "backgrounded · 558b988a · app-issue-12 (idle — send a prompt to start)\n",
+        0,
+    );
+
+    let output = repo.run(&["resume", "issue-12"]);
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let state = store.read().unwrap();
+    assert_eq!(state.observed.get("issue-12"), Some(&Observed::Exited));
 }
 
 #[test]

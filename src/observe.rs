@@ -31,6 +31,9 @@ pub enum Observed {
     /// Can't be resumed: its worktree or session is gone. Set by a
     /// restarted supervisor, and kept until the worker is cleaned up.
     Lost,
+    /// `orchestral stop` is ending its session. Set by stop, which replaces
+    /// it with exited once the session is gone.
+    Stopping,
 }
 
 impl Observed {
@@ -69,7 +72,9 @@ impl Change {
                 "{name}'s session exited: resume it with `orchestral resume {name}`, or clean it up"
             ),
             Observed::Busy => format!("{name} is working"),
-            Observed::Lost => unreachable!("changes() skips lost workers"),
+            Observed::Lost | Observed::Stopping => {
+                unreachable!("changes() skips lost and stopping workers")
+            }
         }
     }
 }
@@ -92,8 +97,12 @@ pub fn changes(
         if worker.job_id.is_none() {
             continue;
         }
-        // A lost worker stays lost until it's cleaned up.
-        if state.observed.get(name) == Some(&Observed::Lost) {
+        // A lost worker stays lost until it's cleaned up, and a stopping
+        // one is left to stop.
+        if matches!(
+            state.observed.get(name),
+            Some(Observed::Lost | Observed::Stopping)
+        ) {
             continue;
         }
         let record = records
@@ -129,7 +138,9 @@ fn starting(created_at: &str, now: Timestamp) -> bool {
 
 /// One check: reads the state and the session records, records an event for
 /// each change, then saves the observations. Events are recorded first, so a
-/// crash in between repeats an event rather than losing it.
+/// crash in between repeats an event rather than losing it. An observation
+/// that changed since the read, as when `stop` marked the worker stopping,
+/// is kept.
 pub fn check(store: &Store) -> Result<Vec<Change>, Failure> {
     let state = store.read()?;
     let records = match sessions::records_dir() {
@@ -152,15 +163,17 @@ pub fn check(store: &Store) -> Result<Vec<Change>, Failure> {
     for change in &changes {
         store.record("worker", &change.text())?;
     }
-    store.update(|state| {
+    store.update(|current| {
         for (name, observed) in observations {
-            if state.workers.contains_key(&name) {
-                state.observed.insert(name, observed);
+            if current.workers.contains_key(&name)
+                && current.observed.get(&name) == state.observed.get(&name)
+            {
+                current.observed.insert(name, observed);
             }
         }
         // Workers that are gone don't keep an observation.
-        let names: Vec<String> = state.workers.keys().cloned().collect();
-        state.observed.retain(|name, _| names.contains(name));
+        let names: Vec<String> = current.workers.keys().cloned().collect();
+        current.observed.retain(|name, _| names.contains(name));
     })?;
     Ok(changes)
 }

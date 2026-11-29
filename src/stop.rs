@@ -64,10 +64,28 @@ pub fn stop(cwd: &Path, name: &str) -> Result<Stopped, Failure> {
             was_running: false,
         });
     };
-    // Seen as exited already, so the supervisor doesn't report a stop it
-    // was asked for as a session that exited.
-    store.update(|state| state.observed.insert(name.into(), Observed::Exited))?;
-    run_claude(&["stop", &job_id])?;
+    // The supervisor leaves a stopping worker alone, so it doesn't report
+    // the session going idle on its way out, or exiting, as a change.
+    store.update(|state| state.observed.insert(name.into(), Observed::Stopping))?;
+    let ended = end_session(&job_id, pid, name);
+    // Exited even when the stop failed, so the supervisor watches the worker
+    // again and reports a session that's still running.
+    store.update(|state| {
+        if state.workers.contains_key(name) {
+            state.observed.insert(name.into(), Observed::Exited);
+        }
+    })?;
+    ended?;
+    store.record("worker", &format!("{name} stopped"))?;
+    Ok(Stopped {
+        name: name.into(),
+        was_running: true,
+    })
+}
+
+/// Runs `claude stop` and waits for the session's process to exit.
+fn end_session(job_id: &str, pid: u32, name: &str) -> Result<(), Failure> {
+    run_claude(&["stop", job_id])?;
     let deadline = Instant::now() + EXIT_TIMEOUT;
     while sessions::process(pid)?.is_some() {
         if Instant::now() >= deadline {
@@ -77,11 +95,7 @@ pub fn stop(cwd: &Path, name: &str) -> Result<Stopped, Failure> {
         }
         thread::sleep(Duration::from_millis(200));
     }
-    store.record("worker", &format!("{name} stopped"))?;
-    Ok(Stopped {
-        name: name.into(),
-        was_running: true,
-    })
+    Ok(())
 }
 
 pub fn resume(cwd: &Path, name: &str) -> Result<Resumed, Failure> {
@@ -93,6 +107,13 @@ pub fn resume(cwd: &Path, name: &str) -> Result<Resumed, Failure> {
             fix: format!("send it a message, or run `orchestral stop {name}` first"),
         });
     }
+    // A stop that was interrupted leaves the worker stopping, which the
+    // supervisor skips, so watch the resumed session again.
+    store.update(|state| {
+        if state.observed.get(name) == Some(&Observed::Stopping) {
+            state.observed.insert(name.into(), Observed::Exited);
+        }
+    })?;
     // Any other flag starts a copy under a new id, and a bare resume keeps
     // the options the worker was started with.
     let output = Command::new("claude")

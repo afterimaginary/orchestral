@@ -126,6 +126,24 @@ fn the_same_observation_again_is_no_change() {
 }
 
 #[test]
+fn a_stopping_worker_is_left_alone_while_its_session_ends() {
+    let stopping = state(&[("issue-12", Observed::Stopping)]);
+
+    let (idle, idle_observations) = observe::changes(
+        &stopping,
+        &[record("issue-12", "idle", None)],
+        |_| true,
+        later(),
+    );
+    let (gone, gone_observations) = observe::changes(&stopping, &[], |_| true, later());
+
+    assert!(idle.is_empty());
+    assert!(idle_observations.is_empty());
+    assert!(gone.is_empty());
+    assert!(gone_observations.is_empty());
+}
+
+#[test]
 fn a_dead_record_is_an_exit_and_an_unlaunched_worker_is_skipped() {
     let mut state = state(&[("issue-12", Observed::Busy)]);
     state
