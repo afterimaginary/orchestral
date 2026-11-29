@@ -332,6 +332,34 @@ fn the_owner_is_asked_once_when_only_their_approval_is_missing() {
 }
 
 #[test]
+fn the_owner_is_asked_about_a_pr_with_no_checks_when_the_policy_does_not_require_ci() {
+    let (_dir, main) = repo(true);
+    common::write_policy_in(
+        &config_home(&main),
+        "---\nfleet_token_budget: 1000\nrequire_ci: false\n---\n",
+    );
+    let store = store(&main);
+    store.update(|state| passed(state, 42)).unwrap();
+    snapshot(&main, &[(42, false, "none")]);
+    let stubs = new_stubs(&main);
+    let no_checks = json!({
+        "state": "OPEN", "isDraft": false, "baseRefName": "main",
+        "mergeable": "MERGEABLE", "headRefOid": HEAD,
+        "body": "## Findings\n\nNone\n", "statusCheckRollup": []
+    });
+    stubs.respond("gh", &["pr", "view", "42"], &no_checks.to_string(), 0);
+    stubs.respond("gh", &["label", "create"], "", 0);
+    stubs.respond("gh", &["pr", "edit"], "", 0);
+
+    route::ask_owner(&store, &stubs.dir().join("gh"), &stubs.config()).unwrap();
+
+    assert_eq!(
+        edits(&stubs),
+        [["pr", "edit", "42", "--add-label", "needs-discussion"]]
+    );
+}
+
+#[test]
 fn a_pr_that_stops_being_ready_loses_the_label() {
     let (_dir, main) = repo(true);
     let store = store(&main);

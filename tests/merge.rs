@@ -113,6 +113,48 @@ fn each_pr_condition_fails_on_its_own() {
 }
 
 #[test]
+fn the_ci_condition_follows_require_ci_on_both_routes() {
+    let policy = |require_ci: bool| {
+        let text = format!(
+            "---\nfleet_token_budget: 1000\nsupervisor_merges: true\nrequire_ci: {require_ci}\n---\n"
+        );
+        Policy::parse(&text, false).unwrap().settings
+    };
+    let supervised = || {
+        let mut state = state();
+        supervisor_route(&mut state);
+        state
+    };
+    let cases = [
+        (true, Ci::None, false),
+        (true, Ci::Pending, false),
+        (true, Ci::Failed, false),
+        (true, Ci::Passed, true),
+        (false, Ci::None, true),
+        (false, Ci::Pending, false),
+        (false, Ci::Failed, false),
+        (false, Ci::Passed, true),
+    ];
+    for (require_ci, ci, passes) in cases {
+        let mut pr = pr();
+        pr.ci = ci;
+        for state in [state(), supervised()] {
+            let check = merge::evaluate(&pr, &state, &policy(require_ci));
+            assert_eq!(
+                check.mergeable(),
+                passes,
+                "require_ci {require_ci}, {ci:?}: {check}"
+            );
+            if !passes {
+                assert_eq!(failed(&check), ["CI passed"]);
+            }
+        }
+    }
+    // The default requires CI.
+    assert!(settings(true).require_ci);
+}
+
+#[test]
 fn a_pause_or_a_hold_refuses() {
     let mut paused = state();
     paused.paused = true;
@@ -334,11 +376,15 @@ fn the_supervisor_route_reads_renames_out_of_a_checked_directory() {
 
 /// The poll's snapshot, with PR #42 at `head` on branch `issue-12`.
 fn snapshot(main: &std::path::Path, head: &str) {
+    snapshot_with_ci(main, head, "passed");
+}
+
+fn snapshot_with_ci(main: &std::path::Path, head: &str, ci: &str) {
     let snapshot = json!({
         "issues": {},
         "prs": {"42": {
             "title": "Add login", "draft": false, "branch": "issue-12",
-            "head": head, "ci": "passed", "reviews": []
+            "head": head, "ci": ci, "reviews": []
         }},
         "polled_at": "2026-11-02T12:00:00Z",
         "seen_comments": [], "failures": 0, "retry_after": null, "escalations": []
@@ -433,6 +479,31 @@ fn the_supervisor_route_merges_without_an_approval_by_the_policy_method() {
     assert_eq!(
         merges(&stubs),
         [["pr", "merge", "42", "--rebase", "--match-head-commit", HEAD]]
+    );
+}
+
+#[test]
+fn a_pr_with_no_checks_merges_when_the_policy_does_not_require_ci() {
+    let (_dir, main) = repo(|_| {});
+    common::write_policy_in(
+        &config_home(&main),
+        "---\nfleet_token_budget: 1000\nrequire_ci: false\n---\n",
+    );
+    snapshot_with_ci(&main, HEAD, "none");
+    let stubs = new_stubs(&main);
+    stubs.respond("gh", &["pr", "view", "42"], &view(json!([])), 0);
+    stubs.respond("gh", &["pr", "merge", "42"], "", 0);
+
+    merge::merge_ready(
+        &Store::for_repo(&main).unwrap(),
+        &stubs.dir().join("gh"),
+        &stubs.config(),
+    )
+    .unwrap();
+
+    assert_eq!(
+        merges(&stubs),
+        [["pr", "merge", "42", "--squash", "--match-head-commit", HEAD]]
     );
 }
 
