@@ -15,16 +15,32 @@ fn at(time: &str) -> Timestamp {
     format!("2026-11-02T{time}Z").parse().unwrap()
 }
 
+const HOLDER: &str = "00000000-0000-4000-8000-0000000000c1";
+
+/// A claim by `HOLDER`, whose `watch` is running.
 fn claimed(store: &Store) -> State {
+    let state = claimed_without_watch(store);
+    watch_beat(store);
+    state
+}
+
+fn claimed_without_watch(store: &Store) -> State {
     store
         .update(|state| {
             state.orchestrator = Some(Orchestrator {
-                session_id: "00000000-0000-4000-8000-0000000000c1".into(),
+                session_id: HOLDER.into(),
                 claimed_at: "2026-11-02T10:00:00Z".into(),
             });
         })
         .unwrap();
     store.read().unwrap()
+}
+
+/// The beat a running `watch` for `HOLDER` leaves in the store.
+fn watch_beat(store: &Store) {
+    let dir = store.dir().join("watch");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join(HOLDER), "1\n").unwrap();
 }
 
 fn event_at(store: &Store, time: &str) {
@@ -46,6 +62,24 @@ fn no_heartbeat_without_a_claim() {
     let store = Store::at(dir.path().to_path_buf());
     let state = store.read().unwrap();
     assert!(!heartbeat::due(&store, &state, None, at("23:00:00")).unwrap());
+}
+
+/// With no `watch` running for the holder, nothing would hear a heartbeat,
+/// and every one recorded meanwhile would arrive at once when it restarts.
+#[test]
+fn no_heartbeat_while_the_holders_watch_is_stopped() {
+    let dir = TempDir::new().unwrap();
+    let store = Store::at(dir.path().to_path_buf());
+    let state = claimed_without_watch(&store);
+    assert!(!heartbeat::due(&store, &state, None, at("23:00:00")).unwrap());
+    // Another session's watch doesn't count.
+    let other = store.dir().join("watch");
+    fs::create_dir_all(&other).unwrap();
+    fs::write(other.join("00000000-0000-4000-8000-0000000000c2"), "1\n").unwrap();
+    assert!(!heartbeat::due(&store, &state, None, at("23:00:00")).unwrap());
+    // Once the holder's watch starts again, one is due.
+    watch_beat(&store);
+    assert!(heartbeat::due(&store, &state, None, at("23:00:00")).unwrap());
 }
 
 #[test]
