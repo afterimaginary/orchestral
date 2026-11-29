@@ -329,8 +329,8 @@ impl Launch<'_> {
                     request.issue,
                     self.branch,
                     request.takes_over,
-                    request.proposal.then_some(self.settings.design_variants),
-                    self.settings.review_command.as_deref(),
+                    request.proposal,
+                    self.settings,
                     &exe,
                 ),
             };
@@ -738,23 +738,32 @@ const DEFAULT_REVIEW: &str =
     "Check that the PR meets the issue's acceptance criteria and keeps to its non-goals.";
 
 /// The worker's prompt. `takes_over` is the PR a worker carries on, which
-/// adds how to take it over. `proposal` is the policy's `design_variants` for
-/// a worker starting on a design proposal, which adds how to make one.
+/// adds how to take it over. `proposal` marks a worker starting on a design
+/// proposal, which adds how to make one. Screenshot steps appear only when
+/// the policy has a `preview`, since without one there's nothing to show.
 fn worker_prompt(
     name: &str,
     issue: u64,
     branch: &str,
     takes_over: Option<u64>,
-    proposal: Option<u32>,
-    review_command: Option<&str>,
+    proposal: bool,
+    settings: &Settings,
     orchestral: &Path,
 ) -> String {
+    let screenshots = match settings.preview {
+        Some(_) => include_str!("prompts/screenshots.md").trim_end(),
+        None => "",
+    };
     // A worker runs with the plugin turned off, so it calls this binary by
     // its path (ADR-0001).
     let mut prompt = include_str!("prompts/worker.md")
         .replace("{{name}}", name)
         .replace("{{branch}}", branch)
-        .replace("{{review}}", review_command.unwrap_or(DEFAULT_REVIEW))
+        .replace("{{screenshots}}", screenshots)
+        .replace(
+            "{{review}}",
+            settings.review_command.as_deref().unwrap_or(DEFAULT_REVIEW),
+        )
         .replace("{{issue}}", &issue.to_string())
         .replace(
             "{{orchestral}}",
@@ -767,10 +776,10 @@ fn worker_prompt(
                 .replace("{{branch}}", branch),
         );
     }
-    if let Some(variants) = proposal {
+    if proposal {
         prompt.push_str(
             &include_str!("prompts/proposal.md")
-                .replace("{{design_variants}}", &variants.to_string())
+                .replace("{{design_variants}}", &settings.design_variants.to_string())
                 .replace("{{proposals}}", PROPOSALS),
         );
     }
@@ -892,22 +901,45 @@ mod tests {
         assert_eq!(shell_quote("/a b/it's"), r"'/a b/it'\''s'");
     }
 
-    #[test]
-    fn the_prompt_names_the_worker_and_its_issue() {
-        let prompt = worker_prompt(
+    fn settings(frontmatter: &str) -> Settings {
+        let text = format!("---\nfleet_token_budget: 1\n{frontmatter}---\n");
+        Policy::parse(&text, false).unwrap().settings
+    }
+
+    fn prompt_with(settings: &Settings) -> String {
+        worker_prompt(
             "issue-12",
             12,
             "issue-12",
             None,
-            None,
-            None,
+            false,
+            settings,
             Path::new("/opt/orchestral"),
-        );
+        )
+    }
+
+    #[test]
+    fn the_prompt_names_the_worker_and_its_issue() {
+        let prompt = prompt_with(&settings(""));
 
         assert!(prompt.starts_with("You are worker issue-12 on issue #12."));
         assert!(prompt.contains("`'/opt/orchestral' resolve orchestrator`"));
         assert!(prompt.contains("Start every GitHub comment with <!-- orchestral -->."));
         assert!(prompt.contains("Never merge"));
         assert!(!prompt.contains("{{"));
+    }
+
+    #[test]
+    fn the_prompt_asks_for_screenshots_only_with_a_preview() {
+        let with = prompt_with(&settings("preview:\n  run: pnpm dev\n"));
+        let without = prompt_with(&settings(""));
+
+        assert!(with.contains(
+            "what the owner should check. If the PR changes anything shown in the\n  preview,"
+        ));
+        assert!(with.contains("If you can't take screenshots, say so in it instead.\n- Once"));
+        assert!(without.contains("what the owner should check.\n- Once the review"));
+        assert!(!without.contains("screenshot"));
+        assert!(!with.contains("{{") && !without.contains("{{"));
     }
 }
