@@ -1,5 +1,6 @@
 ---
-# Tokens the whole fleet may use in a run. Required: set your own.
+# Tokens the whole fleet may use in a run, or `off` for no budget.
+# Required: set your own.
 fleet_token_budget: 3000000
 workers: 3
 plan_limit_percent: 85

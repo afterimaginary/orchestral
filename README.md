@@ -26,7 +26,7 @@ claude plugin install orchestral@afterimaginary --scope local
 Then open Claude Code in the project, accept the trust prompt, and in that session:
 
 1. Ask Claude to run the plugin's `orchestral init`. It creates your policy file.
-2. Set `fleet_token_budget` in that file: the tokens the fleet may use in a run.
+2. Set `fleet_token_budget` in that file: the tokens the fleet may use in a run, or `off` for no budget.
 3. Run `/orchestral:orchestrate plan from docs/brief.md`. Nothing is filed until you approve the plan.
 
 [Set up a project](#set-up-a-project) and [Run it](#run-it) have the details.
@@ -69,7 +69,7 @@ claude --plugin-dir /path/to/orchestral
 
 1. Open Claude Code in the project once and accept the trust prompt. Workers can't start in an untrusted folder.
 2. In that session, ask Claude to run the plugin's `orchestral init` by its full path, `~/.claude/plugins/cache/afterimaginary/orchestral/<version>/bin/orchestral`, where `<version>` is the newest folder there. Use the full path because another `orchestral` on `PATH` could be found first, and `init` writes the path of the binary it ran into the hook. The hook moves on to the newest installed version by itself when the plugin updates. It checks `claude`, `gh`, `git` and trust, creates a policy in your config directory, and installs a pre-push hook that stops workers pushing to `main`.
-3. Edit the policy file `init` names. Set `fleet_token_budget`, the tokens the whole fleet may use in a run. Below the settings, write your rules in plain words, such as "Ask me before changing auth or billing."
+3. Edit the policy file `init` names. Set `fleet_token_budget`, the tokens the whole fleet may use in a run, or `off` for no budget. Below the settings, write your rules in plain words, such as "Ask me before changing auth or billing."
 
 The policy is yours, not the project's, so it lives outside the repository, in `~/.config/orchestral` (or `$XDG_CONFIG_HOME/orchestral`), and workers can't change it from a branch. `policy.md` there applies to every repository, and `<owner>/<repo>/policy.md` to one GitHub repository, overriding the global settings one by one and adding its rules after the global ones. `orchestral policy` shows the result. If a project keeps its policy in `.orchestral/policy.md`, `init` moves it to your config directory.
 

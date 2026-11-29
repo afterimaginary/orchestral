@@ -80,16 +80,17 @@ pub fn limiting_window(limits: &Limits, threshold: u8) -> Option<&Window> {
         .max_by_key(|window| (window.resets.is_none(), window.resets.clone()))
 }
 
-/// Refuses when the run has used its `fleet_token_budget`.
+/// Refuses when the run has used its `fleet_token_budget`. A budget that's
+/// `off` never refuses.
 pub fn check_budget(used: &Estimate, settings: &Settings) -> Result<(), Failure> {
-    if used.estimated_tokens < settings.fleet_token_budget {
+    let Some(budget) = settings.fleet_token_budget.limit() else {
+        return Ok(());
+    };
+    if used.estimated_tokens < budget {
         return Ok(());
     }
     Err(Failure::Refused {
-        reason: format!(
-            "the fleet has used {used}, and fleet_token_budget is {}",
-            settings.fleet_token_budget
-        ),
+        reason: format!("the fleet has used {used}, and fleet_token_budget is {budget}"),
         fix: "ask the owner to raise fleet_token_budget in the policy".into(),
     })
 }

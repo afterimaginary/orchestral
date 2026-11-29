@@ -9,6 +9,7 @@ use std::time::{Duration, SystemTime};
 
 use jiff::{SignedDuration, Timestamp};
 use orchestral::heartbeat;
+use orchestral::policy::TokenBudget;
 use orchestral::state::{Orchestrator, State, Store};
 use orchestral::transcript;
 use tempfile::TempDir;
@@ -148,8 +149,16 @@ fn a_torn_last_line_falls_back_to_the_event_before() {
 #[test]
 fn the_line_reports_the_fleet() {
     assert_eq!(
-        heartbeat::line(3, Some(41.2), Some((2_100_000, 3_000_000))),
+        heartbeat::line(
+            3,
+            Some(41.2),
+            Some((2_100_000, TokenBudget::Tokens(3_000_000)))
+        ),
         "heartbeat: 3 workers open, your context 41%, budget about 2.1M of 3.0M; no action needed"
+    );
+    assert_eq!(
+        heartbeat::line(2, Some(41.2), Some((2_100_000, TokenBudget::Off))),
+        "heartbeat: 2 workers open, your context 41%; no action needed"
     );
     assert_eq!(
         heartbeat::line(1, None, None),

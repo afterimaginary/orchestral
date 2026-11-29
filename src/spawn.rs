@@ -98,12 +98,16 @@ pub fn spawn(cwd: &Path, request: Request) -> Result<Spawned, Failure> {
         None => name.clone(),
     };
     gate::check_capacity(&state, &policy.settings)?;
-    let agents = match state.run_started_at {
-        Some(_) => sessions::agents(Path::new("claude"))?,
-        None => Vec::new(),
-    };
-    let used = gate::fleet_usage(&state, &main, &agents)?;
-    gate::check_budget(&used, &policy.settings)?;
+    // With the budget off, usage isn't read, so a failure to read it can't
+    // hold up a spawn.
+    if policy.settings.fleet_token_budget.limit().is_some() {
+        let agents = match state.run_started_at {
+            Some(_) => sessions::agents(Path::new("claude"))?,
+            None => Vec::new(),
+        };
+        let used = gate::fleet_usage(&state, &main, &agents)?;
+        gate::check_budget(&used, &policy.settings)?;
+    }
     let limits = limits::read();
     if let Some(reason) = &limits.reason {
         eprintln!("warning: plan limits are unavailable, so they weren't checked: {reason}");

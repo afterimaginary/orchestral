@@ -606,6 +606,9 @@ mod tests {
     fn the_template_is_a_valid_policy() {
         let policy = Policy::parse(include_str!("templates/policy.md"), false).unwrap();
 
-        assert_eq!(policy.settings.fleet_token_budget, 3_000_000);
+        assert_eq!(
+            policy.settings.fleet_token_budget,
+            crate::policy::TokenBudget::Tokens(3_000_000)
+        );
     }
 }

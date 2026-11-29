@@ -317,6 +317,22 @@ fn a_started_run_shows_its_usage() {
 }
 
 #[test]
+fn a_budget_that_s_off_shows_no_budget() {
+    let fleet = Fleet::new();
+    fleet
+        .stubs
+        .write_policy("---\nfleet_token_budget: off\n---\n");
+    fleet.start_run();
+    fleet.reads_everything();
+
+    let text = stdout(&fleet.status(&[]));
+    let json: Value = serde_json::from_str(stdout(&fleet.status(&["--json"])).trim_end()).unwrap();
+
+    assert_eq!(text.lines().nth(1), Some("Budget: off"), "{text}");
+    assert_eq!(json["budget"]["fleet_token_budget"], "off");
+}
+
+#[test]
 fn usage_is_unknown_when_the_sessions_are() {
     let fleet = Fleet::new();
     fleet.start_run();
