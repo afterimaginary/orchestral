@@ -2,8 +2,9 @@
 //! orchestrator for 55 minutes, so its 1-hour prompt cache stays warm.
 //! Waking it warm costs far less than waking it cold.
 //!
-//! Heartbeats stop with the supervisor, which exits once no worker is open
-//! and `--keepalive-hours` have passed.
+//! Heartbeats pause while the orchestrator's `watch` isn't running, and stop
+//! with the supervisor, which exits once no worker is open and
+//! `--keepalive-hours` have passed.
 
 use std::fs::File;
 use std::io::{ErrorKind, Read, Seek, SeekFrom};
@@ -13,15 +14,19 @@ use jiff::{SignedDuration, Timestamp};
 
 use crate::outcome::Failure;
 use crate::state::{Event, State, Store};
+use crate::watch;
 
 /// Under the 1-hour cache's lifetime, with time for the turn to start.
 pub const INTERVAL: SignedDuration = SignedDuration::from_secs(55 * 60);
 
-/// Whether a heartbeat is due `now`: a session holds the claim, and it has
-/// had nothing for `INTERVAL`. Its last turn is the latest of the last event
-/// recorded (every event reaches it within seconds, and refreshes its cache
-/// as a heartbeat would), the claim, and its own last request, `last_request`,
-/// such as a conversation with the owner.
+/// Whether a heartbeat is due `now`: a session holds the claim, its `watch`
+/// is running, and it has had nothing for `INTERVAL`. Its last turn is the
+/// latest of the last event recorded (every event reaches it within seconds,
+/// and refreshes its cache as a heartbeat would), the claim, and its own last
+/// request, `last_request`, such as a conversation with the owner.
+///
+/// Without a running `watch` nothing hears a heartbeat, and each one recorded
+/// would reach the session at once when `watch` starts again.
 pub fn due(
     store: &Store,
     state: &State,
@@ -31,6 +36,9 @@ pub fn due(
     let Some(holder) = &state.orchestrator else {
         return Ok(false);
     };
+    if !watch::is_running(store, &holder.session_id) {
+        return Ok(false);
+    }
     let claimed_at: Timestamp = holder
         .claimed_at
         .parse()

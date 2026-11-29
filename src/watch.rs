@@ -7,7 +7,8 @@
 //! the claim carries on from there, so no event is lost.
 //!
 //! While it runs it also beats: it touches `watch/<session id>` in the store
-//! each poll, so `claim` can tell whether its session will hear events.
+//! each poll, so `claim` and the heartbeat can tell whether its session will
+//! hear events.
 
 use std::fs::{self, File};
 use std::io::{ErrorKind, Read, Seek, SeekFrom, Write};
