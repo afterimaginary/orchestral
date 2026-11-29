@@ -129,8 +129,9 @@ pub fn route(cwd: &Path, pr: u64, to: MergeRoute, reason: &str) -> Result<Routed
 /// From the supervisor's minute tick, after the poll: labels each open PR on
 /// the owner's route that only needs their approval with `needs-discussion`,
 /// records that they were asked, and records an event, once per PR. A PR that
-/// was asked about and no longer looks ready, after a push, a failed check or
-/// a return to draft, loses the label and is no longer asked about. Forgets
+/// was asked about and no longer looks ready, after a push, a failed check, a
+/// return to draft or a merge conflict, loses the label and is no longer asked
+/// about. Forgets
 /// PRs that are no longer open. Returns lines for the log.
 pub fn ask_owner(store: &Store, gh: &Path, config: &Path) -> Result<Vec<String>, Failure> {
     let Some(prs) = github::open_pr_snapshot(store)? else {
@@ -142,6 +143,7 @@ pub fn ask_owner(store: &Store, gh: &Path, config: &Path) -> Result<Vec<String>,
     // What the snapshot shows without asking GitHub again.
     let ready = |number: u64, pr: &github::Pr| {
         !pr.draft
+            && !pr.conflicting
             && merge::ci_passes(pr.ci, &settings)
             && merge::route(&state, number) == MergeRoute::Human
             && state

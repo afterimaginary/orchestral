@@ -757,3 +757,72 @@ fn an_approve_leads_to_a_merge_of_that_commit() {
         [["pr", "merge", "40", "--squash", "--match-head-commit", head]]
     );
 }
+
+#[test]
+fn a_ready_pr_that_starts_conflicting_is_reported_once() {
+    let repo = Repo::new();
+    let ready = GitHub {
+        prs: vec![
+            pr(
+                40,
+                "Add login",
+                "issue-12",
+                false,
+                check("COMPLETED", "SUCCESS"),
+            ),
+            pr(41, "Bump deps", "deps", false, json!([])),
+            pr(43, "Draft", "draft", true, json!([])),
+        ],
+        ..baseline()
+    };
+    repo.poll(&ready);
+    let mut conflicting = ready.clone();
+    for pr in &mut conflicting.prs {
+        pr["mergeable"] = json!("CONFLICTING");
+    }
+    let (lines, _) = repo.poll(&conflicting);
+    // A draft isn't ready, so its conflict isn't reported.
+    assert_eq!(
+        lines,
+        [
+            "pr #40 \"Add login\" (worker issue-12): conflicts with main: have issue-12 update it from main",
+            "pr #41 \"Bump deps\" (branch deps): conflicts with main: decide who updates it from main",
+        ]
+    );
+    assert!(repo.snapshot().prs[&40].conflicting);
+
+    // While GitHub works it out again, the conflict stands and isn't
+    // reported twice.
+    let mut unknown = conflicting.clone();
+    unknown.prs[0]["mergeable"] = json!("UNKNOWN");
+    let (again, _) = repo.poll(&unknown);
+    assert_eq!(again, Vec::<String>::new());
+    assert!(repo.snapshot().prs[&40].conflicting);
+
+    // Out of draft while conflicting, it's reported.
+    let mut out_of_draft = unknown.clone();
+    out_of_draft.prs[2]["isDraft"] = json!(false);
+    let (lines, _) = repo.poll(&out_of_draft);
+    assert_eq!(
+        lines,
+        [
+            "pr #43 \"Draft\" (branch draft): ready for review: decide what to do with it",
+            "pr #43 \"Draft\" (branch draft): conflicts with main: decide who updates it from main",
+        ]
+    );
+
+    // Updated from main, then conflicting again: reported again.
+    let mut resolved = out_of_draft.clone();
+    resolved.prs[0]["mergeable"] = json!("MERGEABLE");
+    repo.poll(&resolved);
+    assert!(!repo.snapshot().prs[&40].conflicting);
+    let mut conflicting_again = out_of_draft.clone();
+    conflicting_again.prs[0]["mergeable"] = json!("CONFLICTING");
+    let (lines, _) = repo.poll(&conflicting_again);
+    assert_eq!(
+        lines,
+        [
+            "pr #40 \"Add login\" (worker issue-12): conflicts with main: have issue-12 update it from main"
+        ]
+    );
+}

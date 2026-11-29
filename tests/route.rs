@@ -426,3 +426,43 @@ fn one_failing_pr_does_not_hold_up_the_others() {
         [43]
     );
 }
+
+/// Marks `pr` conflicting in the poll's snapshot.
+fn conflicting(main: &Path, pr: u64) {
+    let path = main.join(".git/orchestral/github.json");
+    let mut snapshot: Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    snapshot["prs"][pr.to_string()]["conflicting"] = json!(true);
+    std::fs::write(&path, snapshot.to_string()).unwrap();
+}
+
+#[test]
+fn a_conflicting_pr_is_not_asked_about_and_loses_the_label() {
+    let (_dir, main) = repo(true);
+    let store = store(&main);
+    store
+        .update(|state| {
+            passed(state, 42);
+            passed(state, 43);
+            state.asked.insert(42);
+        })
+        .unwrap();
+    // 42 was asked about before it started conflicting; 43 never was.
+    snapshot(&main, &[(42, false, "passed"), (43, false, "passed")]);
+    conflicting(&main, 42);
+    conflicting(&main, 43);
+    let stubs = new_stubs(&main);
+    stubs.respond("gh", &["pr", "edit"], "", 0);
+
+    let lines = route::ask_owner(&store, &stubs.dir().join("gh"), &stubs.config()).unwrap();
+
+    assert_eq!(
+        edits(&stubs),
+        [["pr", "edit", "42", "--remove-label", "needs-discussion"]]
+    );
+    assert!(store.read().unwrap().asked.is_empty());
+    assert_eq!(
+        lines,
+        ["PR #42 is no longer ready for the owner to merge, so needs-discussion was removed"]
+    );
+}
