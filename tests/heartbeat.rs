@@ -1,9 +1,11 @@
 //! The idle heartbeat's timing, with an injected clock, and its effect on
-//! the cache the transcript reader reports.
+//! the cache the transcript reader reports. Whether the holder's `watch` is
+//! running is read from its beat by the real clock.
 
 use std::fs;
 use std::io::Write;
 use std::path::Path;
+use std::time::{Duration, SystemTime};
 
 use jiff::{SignedDuration, Timestamp};
 use orchestral::heartbeat;
@@ -76,6 +78,15 @@ fn no_heartbeat_while_the_holders_watch_is_stopped() {
     let other = store.dir().join("watch");
     fs::create_dir_all(&other).unwrap();
     fs::write(other.join("00000000-0000-4000-8000-0000000000c2"), "1\n").unwrap();
+    assert!(!heartbeat::due(&store, &state, None, at("23:00:00")).unwrap());
+    // Nor does a stale beat, left by a watch that was killed.
+    watch_beat(&store);
+    fs::File::options()
+        .write(true)
+        .open(store.dir().join("watch").join(HOLDER))
+        .unwrap()
+        .set_modified(SystemTime::now() - Duration::from_secs(60))
+        .unwrap();
     assert!(!heartbeat::due(&store, &state, None, at("23:00:00")).unwrap());
     // Once the holder's watch starts again, one is due.
     watch_beat(&store);

@@ -415,7 +415,7 @@ The event stream: the one way events reach the orchestrator. The plugin's monito
 Every second it:
 
 - finds the repository from its working directory, and stays silent outside one,
-- once the state directory exists, writes its pid to `watch/<CLAUDE_CODE_SESSION_ID>` there, a beat that tells `claim` it's running, whether or not its session holds the claim. It never creates the state directory, so a repository orchestral never ran in gets nothing,
+- once the state directory exists, writes its pid to `watch/<CLAUDE_CODE_SESSION_ID>` there, a beat that tells `claim` and the supervisor's heartbeat it's running, whether or not its session holds the claim. It never creates the state directory, so a repository orchestral never ran in gets nothing,
 - reads the state, and stays silent unless the claim's session is its own `CLAUDE_CODE_SESSION_ID`, so it starts printing within 2 seconds of its session claiming,
 - prints the `text` of each complete event in `events.jsonl` with a `seq` after `watch-cursor`, one line each, with any line breaks in the text replaced by spaces. Then it saves the last `seq` printed as the cursor, so a crash in between repeats an event rather than losing it.
 
