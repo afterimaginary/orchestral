@@ -94,8 +94,8 @@ pub struct Pr {
     #[serde(default)]
     pub conflicting: bool,
     /// The decided findings in its body, text to tag, so one put back to
-    /// `[pending]` is reported. A body whose section doesn't parse keeps the
-    /// last poll's.
+    /// `[pending]` or removed is reported. A body whose section doesn't
+    /// parse keeps the last poll's.
     #[serde(default)]
     pub decided: BTreeMap<String, String>,
 }
