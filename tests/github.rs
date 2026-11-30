@@ -888,3 +888,45 @@ fn a_body_that_does_not_parse_keeps_the_decisions_seen() {
         ]
     );
 }
+
+#[test]
+fn a_decided_finding_removed_from_the_body_is_reported_once() {
+    let repo = Repo::new();
+    let with_body = |body: &str| {
+        let mut github = baseline();
+        github.prs[0]["body"] = json!(body);
+        github.prs[1]["body"] = json!(body);
+        github
+    };
+    repo.poll(&with_body(
+        "## Findings\n\n- [issue #77] Avatar upload has no size limit\n- [fixed] Off-by-one in pagination\n",
+    ));
+
+    // The worker rewrites its body without one of the decided findings.
+    let rewritten = "## Findings\n\n- [fixed] Off-by-one in pagination\n- [pending] A new one\n";
+    let (lines, _) = repo.poll(&with_body(rewritten));
+    assert_eq!(
+        lines,
+        [
+            "pr #40 \"Add login\" (worker issue-12): finding \"Avatar upload has no size limit\" was removed from the body as [issue #77]: put it back, and tell issue-12 to leave decided findings alone",
+            "pr #41 \"Bump deps\" (branch deps): finding \"Avatar upload has no size limit\" was removed from the body as [issue #77]: put it back",
+        ]
+    );
+    assert_eq!(repo.events().len(), 2);
+
+    // Still gone at the next poll: not reported twice.
+    let (again, _) = repo.poll(&with_body(rewritten));
+    assert_eq!(again, Vec::<String>::new());
+
+    // A section rewritten to `None` loses the rest.
+    let mut github = baseline();
+    github.prs[0]["body"] = json!("## Findings\n\nNone\n");
+    github.prs[1]["body"] = json!(rewritten);
+    let (lines, _) = repo.poll(&github);
+    assert_eq!(
+        lines,
+        [
+            "pr #40 \"Add login\" (worker issue-12): finding \"Off-by-one in pagination\" was removed from the body as [fixed]: put it back, and tell issue-12 to leave decided findings alone",
+        ]
+    );
+}

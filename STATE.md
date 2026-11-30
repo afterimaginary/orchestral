@@ -18,6 +18,7 @@ v0.1.0 is released. Every part runs end to end, from a brief through planning, r
 
 ## Recently Done
 
+- A decided finding removed from a PR body records an event too (#165)
 - A decided finding put back to `[pending]` in a PR body records an event, and workers are told to edit the current body (#159)
 - The supervisor reports a worker that stays busy for 15 minutes without writing to its transcript (#138)
 - Release preparation: `verify` on GitHub-hosted macOS and Ubuntu runners, `SECURITY.md`, and v0.1.0 (#133)
