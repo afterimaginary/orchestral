@@ -26,7 +26,7 @@ A plan turns the owner's brief into milestones and issues. The owner approves it
 
 1. Read the brief whole, then the repository and its open issues. When the owner asks to plan from the open issues, they're the starting point, and the brief is what the owner says about them.
 2. Work out the issues from what the brief means, not from any list in it. Split an item that holds two outcomes, merge items that can't be done apart, and add work the brief needs but doesn't name. Each issue is one outcome a worker can finish in one PR. Existing issues keep their numbers: plan changes to them, rather than copies.
-3. If the repository has no CI (no workflow under `.github/workflows/` that runs on pull requests), the first issue adds it. Every other issue depends on it.
+3. If the policy's `require_ci` is on (the default) and the repository has no CI (no workflow under `.github/workflows/` that runs on pull requests), the first issue adds it. Every other issue depends on it. With `require_ci` off, skip this step: the owner merges without CI, so plan CI only if the brief asks for it, like any other issue.
 4. Group the issues into milestones, each one a usable step. Order them by dependency.
 5. Draft each issue with these sections:
    - **Outcome:** what's true once it's done, in a sentence or two.

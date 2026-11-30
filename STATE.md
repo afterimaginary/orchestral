@@ -19,13 +19,13 @@ v0.1.0 is released. Every part runs end to end, from a brief through planning, r
 ## Recently Done
 
 - A decided finding removed from a PR body records an event too (#165)
+- Planning makes "add CI" the first issue only when the policy's `require_ci` is on (#146)
 - A decided finding put back to `[pending]` in a PR body records an event, and workers are told to edit the current body (#159)
 - The supervisor reports a worker that stays busy for 15 minutes without writing to its transcript (#138)
 - Release preparation: `verify` on GitHub-hosted macOS and Ubuntu runners, `SECURITY.md`, and v0.1.0 (#133)
 - The policy moves out of managed repositories into `~/.config/orchestral`, and the plugin installs at local scope (#132)
 - README: how to install, set up and use Orchestral (#127)
 - Installs from this repository's marketplace, building its binary on first use (#125)
-- Reminders for an asked PR whose worker is gone (#124)
 
 ## Up Next
 
