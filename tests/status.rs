@@ -619,3 +619,23 @@ fn an_open_pr_without_a_worker_shows_its_route() {
     assert_eq!(status["prs"][0]["routed"], true);
     assert_eq!(status["prs"][0]["asked_owner"], true);
 }
+
+#[test]
+fn a_draft_pr_without_a_worker_says_so() {
+    let fleet = Fleet::new();
+    fleet.stubs.respond(
+        "gh",
+        &["pr", "list"],
+        r#"[{"number":42,"headRefName":"by-hand","isDraft":true}]"#,
+        0,
+    );
+
+    let text = stdout(&fleet.status(&[]));
+    assert!(
+        text.contains("\n  PR #42 (by-hand, draft), not routed, so the owner merges"),
+        "{text}"
+    );
+    let status: Value =
+        serde_json::from_str(stdout(&fleet.status(&["--json"])).trim_end()).unwrap();
+    assert_eq!(status["prs"][0]["draft"], true);
+}

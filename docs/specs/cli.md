@@ -105,7 +105,7 @@ For each worker it shows:
 - the cost to wake it: the context sent with the next message, weighted as in [Budget](budget.md). A warm cache is read at 0.1. A cold one is written again at 2 when the session last used a 1-hour cache, and at 1.25 otherwise. It's an estimate, and
 - `proposal` while it's on a design proposal, with what the proposal has used since it started.
 
-`PRs without a worker` lists each open PR whose head isn't any worker's branch, such as one whose worker was cleaned up, with its branch, `draft` while it's one, and who merges it in the same words as a worker's PR. So an orchestrator that takes over sees a PR that was never routed even when its worker is gone. It's left out when there's none.
+`PRs without a worker` lists each open PR whose head isn't any worker's branch, such as one whose worker was cleaned up, or one the fleet didn't open, such as the owner's own, with its branch, `draft` while it's one, and who merges it in the same words as a worker's PR. So an orchestrator that takes over sees a PR that was never routed even when its worker is gone. It's left out when there's none.
 
 A `Design proposals` line shows what proposals used this run, the finished ones (`orchestral proposal-done`) and the open ones so far, when that's more than nothing. Variants cost real tokens, so this keeps their cost in view. It reads `usage unknown` when an open proposal's transcript can't be read.
 
