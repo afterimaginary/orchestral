@@ -34,6 +34,9 @@ pub struct Status {
     pub worker_cap: u32,
     pub limits: Limits,
     pub budget: Budget,
+    /// Open PRs that no worker's branch is the head of, such as one whose
+    /// worker was cleaned up.
+    pub prs: Vec<PrStatus>,
     /// The latest review verdict on each open PR that has one.
     pub reviews: Vec<ReviewStatus>,
     /// The previews that are running.
@@ -73,6 +76,19 @@ pub struct WorkerStatus {
     pub proposing: bool,
     /// What its proposal has used so far, when it's on one and that's known.
     pub proposal_used: Option<Estimate>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct PrStatus {
+    pub pr: u64,
+    pub branch: String,
+    pub draft: bool,
+    /// Who merges it: the owner's until it's routed elsewhere.
+    pub route: MergeRoute,
+    /// Whether the orchestrator routed it.
+    pub routed: bool,
+    /// Whether the owner was asked to merge it.
+    pub asked_owner: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -144,6 +160,18 @@ pub fn status(cwd: &Path) -> Result<Status, Failure> {
             run_started_at: state.run_started_at.clone(),
             proposals,
         },
+        prs: prs
+            .iter()
+            .filter(|(branch, _, _)| !state.workers.values().any(|w| w.branch == *branch))
+            .map(|(branch, number, draft)| PrStatus {
+                pr: *number,
+                branch: branch.clone(),
+                draft: *draft,
+                route: merge::route(&state, *number),
+                routed: state.routes.contains_key(number),
+                asked_owner: state.asked.contains(number),
+            })
+            .collect(),
         reviews: state
             .reviews
             .iter()
@@ -354,6 +382,20 @@ impl fmt::Display for Status {
         for worker in &self.workers {
             write!(f, "\n  {}", worker)?;
         }
+        if !self.prs.is_empty() {
+            write!(f, "\nPRs without a worker:")?;
+        }
+        for pr in &self.prs {
+            write!(f, "\n  PR #{} ({}", pr.pr, pr.branch)?;
+            if pr.draft {
+                write!(f, ", draft")?;
+            }
+            write!(
+                f,
+                "), {}",
+                merger(Some(pr.route), pr.routed, pr.asked_owner)
+            )?;
+        }
         if !self.reviews.is_empty() {
             write!(f, "\nReviews:")?;
         }
@@ -391,12 +433,7 @@ impl fmt::Display for WorkerStatus {
             if self.draft {
                 write!(f, " (draft)")?;
             }
-            match self.route {
-                _ if self.asked_owner => write!(f, ", ready for you to merge")?,
-                Some(MergeRoute::Supervisor) => write!(f, ", the supervisor merges")?,
-                _ if !self.routed => write!(f, ", not routed, so the owner merges")?,
-                _ => write!(f, ", the owner merges")?,
-            }
+            write!(f, ", {}", merger(self.route, self.routed, self.asked_owner))?;
         }
         if self.proposing {
             match &self.proposal_used {
@@ -421,6 +458,16 @@ impl fmt::Display for WorkerStatus {
             write!(f, " · wake {cost}")?;
         }
         Ok(())
+    }
+}
+
+/// Who merges an open PR, as `status` words it.
+fn merger(route: Option<MergeRoute>, routed: bool, asked_owner: bool) -> &'static str {
+    match route {
+        _ if asked_owner => "ready for you to merge",
+        Some(MergeRoute::Supervisor) => "the supervisor merges",
+        _ if !routed => "not routed, so the owner merges",
+        _ => "the owner merges",
     }
 }
 

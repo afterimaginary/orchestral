@@ -171,7 +171,12 @@ fn shows_workers_limits_budget_and_pause() {
         "  issue-12 · issue #12 · PR #40 (draft), not routed, so the owner merges · running, done · context 20505 tokens (2%) · cache cold · wake about 41010 tokens (estimate)"
     );
     assert_eq!(lines[8], "  issue-13 · issue #13 · unknown");
-    assert_eq!(lines.len(), 9, "{text}");
+    assert_eq!(lines[9], "PRs without a worker:");
+    assert_eq!(
+        lines[10],
+        "  PR #41 (other), not routed, so the owner merges"
+    );
+    assert_eq!(lines.len(), 11, "{text}");
 }
 
 #[test]
@@ -570,4 +575,47 @@ fn a_routed_pr_shows_who_merges_it_and_whether_the_owner_was_asked() {
     assert_eq!(status["workers"][0]["route"], "supervisor");
     assert_eq!(status["workers"][0]["routed"], true);
     assert_eq!(status["workers"][0]["asked_owner"], true);
+}
+
+#[test]
+fn an_open_pr_without_a_worker_shows_its_route() {
+    let fleet = Fleet::new();
+    fleet.reads_everything();
+    let store = Store::for_repo(&fleet.main).unwrap();
+    let json = |fleet: &Fleet| -> Value {
+        serde_json::from_str(stdout(&fleet.status(&["--json"])).trim_end()).unwrap()
+    };
+    assert_eq!(
+        json(&fleet)["prs"],
+        json!([{"pr": 41, "branch": "other", "draft": false, "route": "human",
+                "routed": false, "asked_owner": false}])
+    );
+
+    store
+        .update(|state| {
+            state.routes.insert(
+                41,
+                Route {
+                    to: MergeRoute::Supervisor,
+                    reason: "docs only".into(),
+                },
+            )
+        })
+        .unwrap();
+    let text = stdout(&fleet.status(&[]));
+    assert!(
+        text.contains("\n  PR #41 (other), the supervisor merges"),
+        "{text}"
+    );
+
+    store.update(|state| state.asked.insert(41)).unwrap();
+    let text = stdout(&fleet.status(&[]));
+    assert!(
+        text.contains("\n  PR #41 (other), ready for you to merge"),
+        "{text}"
+    );
+    let status = json(&fleet);
+    assert_eq!(status["prs"][0]["route"], "supervisor");
+    assert_eq!(status["prs"][0]["routed"], true);
+    assert_eq!(status["prs"][0]["asked_owner"], true);
 }

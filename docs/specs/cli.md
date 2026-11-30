@@ -105,6 +105,8 @@ For each worker it shows:
 - the cost to wake it: the context sent with the next message, weighted as in [Budget](budget.md). A warm cache is read at 0.1. A cold one is written again at 2 when the session last used a 1-hour cache, and at 1.25 otherwise. It's an estimate, and
 - `proposal` while it's on a design proposal, with what the proposal has used since it started.
 
+`PRs without a worker` lists each open PR whose head isn't any worker's branch, such as one whose worker was cleaned up, with its branch, `draft` while it's one, and who merges it in the same words as a worker's PR. So an orchestrator that takes over sees a PR that was never routed even when its worker is gone. It's left out when there's none.
+
 A `Design proposals` line shows what proposals used this run, the finished ones (`orchestral proposal-done`) and the open ones so far, when that's more than nothing. Variants cost real tokens, so this keeps their cost in view. It reads `usage unknown` when an open proposal's transcript can't be read.
 
 ```text
@@ -116,6 +118,8 @@ Plan limits:
 Workers: 2 of 3
   issue-12 · issue #12 · PR #40 · running, waiting: input needed · context 33954 tokens (17%) · cache cold · wake about 67908 tokens (estimate)
   issue-13 · issue #13 · unknown
+PRs without a worker:
+  PR #38 (issue-9), not routed, so the owner merges
 Reviews:
   PR #38 passed at 4f2c9e1
 Previews:
@@ -135,6 +139,7 @@ Before a run has started, the budget line reads `Budget: no run has started; <n>
 | `worker_cap` | The policy's `workers`. |
 | `limits` | The output of `orchestral limits --json`. |
 | `budget` | `used` (`{"estimated_tokens": n}`, or null when it can't be read), `fleet_token_budget` (a number, or `"off"`), `run_started_at` and `proposals` (`{"estimated_tokens": n}`, or null when an open proposal's usage can't be read). |
+| `prs[]` | `pr`, `branch`, `draft`, `route` (`human` or `supervisor`), `routed` and `asked_owner`, as for a worker, for each open PR whose head isn't any worker's branch. |
 | `reviews[]` | `pr`, `sha` (the head commit the verdict is for) and `passed`, for each open PR with a recorded verdict. |
 | `previews[]` | `pr`, `branch` and `url`, for each preview that's wanted, running and hasn't failed. |
 | `warnings` | Each part that couldn't be read, and why. |
