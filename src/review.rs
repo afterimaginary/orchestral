@@ -2,8 +2,9 @@
 //! by the author after its own review subagent, or by a separate reviewer.
 //!
 //! A verdict holds only for the commit it names. After two failed rounds,
-//! on two different commits, the PR's issue gets `blocked` and the fleet
-//! moves on.
+//! on two different commits, the PR's issue gets `blocked`, its worker's
+//! slot is freed, and the PR stays open while the owner is asked whether to
+//! carry it on.
 
 use std::fmt;
 use std::path::Path;
@@ -42,7 +43,7 @@ impl fmt::Display for Reviewed {
         if self.blocked {
             write!(
                 f,
-                " That was round {ROUNDS} of {ROUNDS}, so its issue is now blocked."
+                " That was round {ROUNDS} of {ROUNDS}, so its issue is now blocked. The PR stays open while the owner is asked whether to carry it on."
             )?;
         }
         Ok(())
@@ -161,14 +162,14 @@ pub fn record(cwd: &Path, pr: u64, passed: bool, sha: &str) -> Result<Reviewed, 
             format!("{subject}: review passed at {at}: clean up {reviewer}")
         }
         (Some(reviewer), false, true) => format!(
-            "{subject}: review failed at {at} (round {rounds} of {ROUNDS}): issue #{issue} is now blocked, so clean up {reviewer} and {fixer}, and move on"
+            "{subject}: review failed at {at} (round {rounds} of {ROUNDS}): issue #{issue} is now blocked and the PR stays open: ask the owner whether to carry it on, then clean up {reviewer} and {fixer}"
         ),
         (Some(reviewer), false, false) => format!(
             "{subject}: review failed at {at} (round {rounds} of {ROUNDS}): clean up {reviewer}, and have {fixer} fix it"
         ),
         (None, true, _) => format!("{subject}: review passed at {at}: decide its findings"),
         (None, false, true) => format!(
-            "{subject}: review failed at {at} (round {rounds} of {ROUNDS}): issue #{issue} is now blocked, so clean up {fixer} and move on"
+            "{subject}: review failed at {at} (round {rounds} of {ROUNDS}): issue #{issue} is now blocked and the PR stays open: ask the owner whether to carry it on, then clean up {fixer}"
         ),
         (None, false, false) => format!(
             "{subject}: review failed at {at} (round {rounds} of {ROUNDS}): {fixer} is fixing it"

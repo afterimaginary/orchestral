@@ -942,4 +942,26 @@ mod tests {
         assert!(!without.contains("screenshot"));
         assert!(!with.contains("{{") && !without.contains("{{"));
     }
+
+    #[test]
+    fn every_review_names_the_unmet_criteria_and_the_suggested_fix_even_with_a_review_command() {
+        let settings = settings("review_command: Run /refine.\n");
+        let worker = prompt_with(&settings).replace("\n  ", " ");
+        let reviewer = reviewer_prompt(
+            "review-40",
+            12,
+            40,
+            settings.review_command.as_deref(),
+            Path::new("/opt/orchestral"),
+        );
+
+        let ask = "Name each acceptance criterion the PR doesn't meet and the fix you suggest.";
+        assert!(worker.contains("\"Run /refine. Flag realistic"));
+        assert!(worker.contains(ask), "{worker}");
+        assert!(reviewer.contains(ask), "{reviewer}");
+        // A worker blocked after its rounds passes both on, for the owner.
+        assert!(worker.contains(
+            "stop and tell your orchestrator which acceptance criteria the last review found unmet and the fix it suggested"
+        ));
+    }
 }

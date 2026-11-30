@@ -244,6 +244,19 @@ pub fn escalated(store: &Store) -> BTreeSet<u64> {
         .collect()
 }
 
+/// The open issues labelled `blocked` as of the last poll.
+pub fn blocked(store: &Store) -> BTreeSet<u64> {
+    let Ok(Some(snapshot)) = read_snapshot(&store.dir().join("github.json")) else {
+        return BTreeSet::new();
+    };
+    snapshot
+        .issues
+        .iter()
+        .filter(|(_, issue)| issue.labels.iter().any(|label| label == BLOCKED))
+        .map(|(number, _)| *number)
+        .collect()
+}
+
 /// The open PRs as of the last successful poll, by number, or `None` before
 /// one. A failed poll saves nothing, so this is never a partial read.
 pub fn open_pr_snapshot(store: &Store) -> Result<Option<BTreeMap<u64, Pr>>, Failure> {

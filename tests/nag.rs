@@ -99,7 +99,12 @@ fn an_escalation_a_blocked_session_or_a_pr_to_merge_waits_on_the_owner_but_a_rat
         state.workers.insert(name.clone(), worker(issue, None));
         state.observed.insert(name, observed);
     }
-    let escalated = BTreeSet::from([12]);
+    // issue-12's issue is also blocked, but its worker is still on it.
+    // Issue #20 was blocked after its review rounds and asked about, and its
+    // worker was removed. Issue #21 is blocked but not asked about yet, and
+    // #22 is escalated with no worker, as a rejected proposal is.
+    let escalated = BTreeSet::from([12, 20, 22]);
+    let blocked = BTreeSet::from([12, 20, 21]);
     // The owner was asked to merge issue-13's and issue-16's PRs.
     // issue-9's PR was asked about, but its worker was removed.
     let merging = BTreeMap::from([
@@ -108,10 +113,16 @@ fn an_escalation_a_blocked_session_or_a_pr_to_merge_waits_on_the_owner_but_a_rat
         ("issue-9".to_string(), 42),
     ]);
 
-    let waiting = nag::waiting(&state, &escalated, &merging, |worker| match worker.issue {
-        14 => None,
-        _ => Some("approve a push".into()),
-    });
+    let waiting = nag::waiting(
+        &state,
+        &escalated,
+        &blocked,
+        &merging,
+        |worker| match worker.issue {
+            14 => None,
+            _ => Some("approve a push".into()),
+        },
+    );
 
     let whys: Vec<_> = waiting
         .iter()
@@ -124,6 +135,7 @@ fn an_escalation_a_blocked_session_or_a_pr_to_merge_waits_on_the_owner_but_a_rat
             ("issue-13", &Why::Session("approve a push".into())),
             ("issue-16", &Why::Merge(41)),
             ("pr-42", &Why::Merge(42)),
+            ("issue-20", &Why::Escalated),
         ]
     );
 }
@@ -330,7 +342,13 @@ fn a_reviewer_on_an_escalated_issue_is_not_reminded_about() {
     reviewer.review_of = Some(40);
     state.workers.insert("review-40".into(), reviewer);
 
-    let waiting = nag::waiting(&state, &BTreeSet::from([12]), &BTreeMap::new(), |_| None);
+    let waiting = nag::waiting(
+        &state,
+        &BTreeSet::from([12]),
+        &BTreeSet::new(),
+        &BTreeMap::new(),
+        |_| None,
+    );
 
     let names: Vec<_> = waiting.iter().map(|w| w.worker.as_str()).collect();
     assert_eq!(names, ["issue-12"]);
@@ -449,4 +467,35 @@ fn an_asked_pr_whose_worker_is_gone_still_reminds_the_owner() {
             .ends_with("\n\nPR #42 is ready for you to merge. https://github.com/o/app/pull/42")
     );
     assert_eq!(repo.store.read().unwrap().nags["pr-42"].sent, 1);
+}
+
+#[test]
+fn a_blocked_issue_asked_about_after_its_worker_is_gone_still_reminds_the_owner() {
+    let repo = Repo::escalated(with_question());
+    // Issue #12's PR failed its second review round: its worker was
+    // removed, and the owner was asked whether to carry it on.
+    repo.store.update(|state| state.workers.clear()).unwrap();
+    std::fs::write(
+        repo.store.dir().join("github.json"),
+        json!({
+            "issues": {"12": {"title": "Sign-up", "labels": ["blocked", "needs-discussion"]}},
+            "prs": {}, "polled_at": T0, "seen_comments": [], "failures": 0,
+            "retry_after": null, "escalations": [12]
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    repo.check(0);
+    repo.check(15);
+
+    let calls = repo.stubs.calls("claude");
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    assert!(
+        calls[0]
+            .last()
+            .unwrap()
+            .ends_with("\n\nShould sign-up need an email? https://github.com/o/app/issues/12")
+    );
+    assert_eq!(repo.store.read().unwrap().nags["issue-12"].sent, 1);
 }
