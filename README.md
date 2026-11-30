@@ -98,7 +98,7 @@ The orchestrator runs `doctor` first and stops if anything fails, telling you wh
 
 ## Your part
 
-The orchestrator asks you only for what's yours to decide, in the orchestrator session. A question, a design proposal or a PR waiting for you to merge also gets the `needs-discussion` label, and while it waits Orchestral sends reminders as push notifications to the Claude app, through Remote Control, on the schedule set by `nag_minutes`. Plans, `untriaged` issues and `blocked` issues get no reminders: they wait until you act.
+The orchestrator asks you only for what's yours to decide, in the orchestrator session. A question, a design proposal, a PR that failed review twice or a PR waiting for you to merge also gets the `needs-discussion` label, and while it waits Orchestral sends reminders as push notifications to the Claude app, through Remote Control, on the schedule set by `nag_minutes`. Plans and `untriaged` issues get no reminders: they wait until you act.
 
 | When | What you do |
 | --- | --- |
@@ -108,7 +108,7 @@ The orchestrator asks you only for what's yours to decide, in the orchestrator s
 | A PR is ready for you to merge | Check it, using the preview link if the policy has a `preview`, then comment `/approve` on the PR. The supervisor merges it once every check passes. |
 | You want a PR to wait | Comment `/hold`, and `/unhold` to lift it. |
 | A worker found other work | It's filed as an `untriaged` issue. Remove the label to approve it, or close the issue to decline. |
-| An issue is `blocked` | Its PR failed review twice. Decide what happens next: fix it yourself, rewrite the issue, or close it. |
+| An issue is `blocked` | Its PR failed review twice and stays open. The question on the issue names what the last review found unmet and the fix it suggested. Reply "one more round" to have a fresh worker carry the PR on, or fix it yourself, rewrite the issue, or close it. |
 
 Each command goes alone on the first line of a PR comment. An `/approve` covers the commit you saw: a new commit needs a new `/approve`. Deploys, deploy setup, paid services and new accounts always come to you, even when an issue seems to allow them.
 
