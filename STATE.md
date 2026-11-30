@@ -18,6 +18,7 @@ v0.1.0 is released. Every part runs end to end, from a brief through planning, r
 
 ## Recently Done
 
+- `status` lists open PRs without a worker, with who merges them or `not routed` (#151)
 - Planning makes "add CI" the first issue only when the policy's `require_ci` is on (#146)
 - A decided finding put back to `[pending]` in a PR body records an event, and workers are told to edit the current body (#159)
 - The supervisor reports a worker that stays busy for 15 minutes without writing to its transcript (#138)
