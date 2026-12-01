@@ -27,7 +27,7 @@ claude plugin marketplace add afterimaginary/orchestral
 claude plugin install orchestral@afterimaginary --scope local
 ```
 
-Then open Claude Code in the project, accept the trust prompt, and run these in that session:
+Then open Claude Code in the project, accept the trust prompt, and run this in that session:
 
 ```text
 /orchestral:init
