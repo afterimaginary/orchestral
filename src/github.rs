@@ -94,8 +94,8 @@ pub struct Pr {
     #[serde(default)]
     pub conflicting: bool,
     /// The decided findings in its body, text to tag, so one put back to
-    /// `[pending]` is reported. A body whose section doesn't parse keeps the
-    /// last poll's.
+    /// `[pending]` or removed is reported. A body whose section doesn't
+    /// parse keeps the last poll's.
     #[serde(default)]
     pub decided: BTreeMap<String, String>,
 }
@@ -323,12 +323,15 @@ struct Fetched {
 }
 
 /// A finding the last poll saw decided that a PR body has back as
-/// `[pending]`, as when a worker rewrites the body from its own copy.
+/// `[pending]`, or no longer has, as when a worker rewrites the body from
+/// its own copy.
 struct Undecided {
     pr: u64,
     text: String,
     /// Its tag before, such as `issue #12`.
     tag: String,
+    /// Gone from the body, rather than back as `[pending]`.
+    removed: bool,
 }
 
 /// A new comment or review.
@@ -452,7 +455,9 @@ fn fetch(
         let decided = match findings::parse(&pr.body) {
             Ok(found) => {
                 let mut decided = BTreeMap::new();
+                let mut gone = decided_before.clone();
                 for finding in found {
+                    gone.remove(&finding.text);
                     match finding.outcome {
                         findings::Outcome::Pending => {
                             if let Some(tag) = decided_before.get(&finding.text) {
@@ -460,6 +465,7 @@ fn fetch(
                                     pr: pr.number,
                                     text: finding.text,
                                     tag: tag.clone(),
+                                    removed: false,
                                 });
                             }
                         }
@@ -468,6 +474,12 @@ fn fetch(
                         }
                     }
                 }
+                undecided.extend(gone.into_iter().map(|(text, tag)| Undecided {
+                    pr: pr.number,
+                    text,
+                    tag,
+                    removed: true,
+                }));
                 decided
             }
             Err(_) => decided_before,
@@ -689,15 +701,26 @@ fn changes(
         let pr = &new.snapshot.prs[&undecided.pr];
         let worker = worker_for_branch(&pr.branch);
         let subject = pr_subject(undecided.pr, pr, worker);
+        let (change, restore) = if undecided.removed {
+            (
+                format!("was removed from the body as [{}]", undecided.tag),
+                "put it back",
+            )
+        } else {
+            (
+                format!("went back to [pending] from [{}]", undecided.tag),
+                "restore its tag",
+            )
+        };
         let action = match worker {
             Some(worker) => {
-                format!("restore its tag, and tell {worker} to leave decided findings alone")
+                format!("{restore}, and tell {worker} to leave decided findings alone")
             }
-            None => "restore its tag".to_owned(),
+            None => restore.to_owned(),
         };
         lines.push(format!(
-            "{subject}: finding \"{}\" went back to [pending] from [{}]: {action}",
-            undecided.text, undecided.tag
+            "{subject}: finding \"{}\" {change}: {action}",
+            undecided.text
         ));
     }
     for (number, pr) in &old.prs {
