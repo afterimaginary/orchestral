@@ -51,7 +51,7 @@ Claude decides and the binary enforces: the `orchestral` binary refuses anything
 
 ## Requirements
 
-- macOS or Linux, with Claude Code logged in (`claude auth status`). Orchestral is tested on Claude Code 2.1.327, and `doctor` warns on older versions.
+- macOS or Linux, with Claude Code logged in (`claude auth status`). Orchestral is tested on Claude Code 2.1.327, and `doctor` warns on older versions or a different minor release.
 - The GitHub CLI, logged in (`gh auth status`), and a project on GitHub
 - Rust 1.89 or later, to build the binary when the plugin is installed
 - Optional, for PR previews you can open from other devices: `portless` and Tailscale

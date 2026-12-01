@@ -362,8 +362,8 @@ fn claude_version() -> Check {
     }
 }
 
-/// Whether `version` is a later patch of `tested`: Claude Code ships patch
-/// releases often, and they rarely change the formats Orchestral reads.
+/// Whether `version` is a later patch of `tested`, which `doctor` passes
+/// rather than warning on every new release (ADR-0014).
 fn is_later_patch(version: &str, tested: &str) -> bool {
     let parse = |v: &str| -> Option<(String, u64)> {
         let (minor, patch) = v.rsplit_once('.')?;

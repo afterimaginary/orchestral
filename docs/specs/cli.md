@@ -483,7 +483,7 @@ Checks what a run needs and prints one line per check, as `ok`, `warn` or `FAIL`
 | Check | Fails or warns when |
 | --- | --- |
 | `repo` | Fails outside a git repository, in place of `trust`, `policy` and `hook`. |
-| `claude` | Fails when it's missing. Warns when its version is older than the one Orchestral was tested on, 2.1.327, or from a different minor release. A later patch of 2.1 passes, naming the tested version. |
+| `claude` | Fails when it's missing. Warns when its version is older than the one Orchestral was tested on, 2.1.327, or from a different minor release. A later patch of 2.1 passes, naming the tested version (ADR-0014). |
 | `auth` | Fails when `claude auth status` doesn't report `loggedIn`. |
 | `gh` | Fails when it's missing or `gh auth status` fails. |
 | `git` | Fails when it's missing. |
@@ -494,11 +494,11 @@ Checks what a run needs and prints one line per check, as `ok`, `warn` or `FAIL`
 | `tailscale` | Warns when it's missing or not running, since previews can run without it. |
 
 ```text
-ok   claude     2.1.314
+ok   claude     2.1.327
 ok   trust      Claude Code trusts /home/dev/app
 warn tailscale  not found; preview links won't reach other devices
 ```
 
 ```json
-{"checks":[{"name":"claude","status":"ok","detail":"2.1.314"}]}
+{"checks":[{"name":"claude","status":"ok","detail":"2.1.327"}]}
 ```
