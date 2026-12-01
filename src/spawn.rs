@@ -13,7 +13,7 @@ use serde_json::json;
 use crate::git::git;
 use crate::github::gh_json;
 use crate::outcome::Failure;
-use crate::policy::{Policy, Settings};
+use crate::policy::{Policy, PreviewStart, Settings};
 use crate::state::{State, Store, Worker};
 use crate::{gate, limits, sessions};
 
@@ -740,7 +740,8 @@ const DEFAULT_REVIEW: &str =
 /// The worker's prompt. `takes_over` is the PR a worker carries on, which
 /// adds how to take it over. `proposal` marks a worker starting on a design
 /// proposal, which adds how to make one. Screenshot steps appear only when
-/// the policy has a `preview`, since without one there's nothing to show.
+/// the policy has a `preview`, since without one there's nothing to show,
+/// and point at the host's URL when it serves the previews.
 fn worker_prompt(
     name: &str,
     issue: u64,
@@ -750,16 +751,29 @@ fn worker_prompt(
     settings: &Settings,
     orchestral: &Path,
 ) -> String {
-    let screenshots = match settings.preview {
-        Some(_) => include_str!("prompts/screenshots.md").trim_end(),
-        None => "",
+    let screenshots = match settings.preview.as_ref().map(|preview| &preview.start) {
+        Some(PreviewStart::Run(_)) => include_str!("prompts/screenshots.md").trim_end().to_owned(),
+        // The worker knows its branch now but not its PR's number, which it
+        // fills in itself once the PR is open.
+        Some(PreviewStart::Url(url)) => {
+            let pr_note = if url.contains("{pr}") {
+                ", with `{pr}` as its number,"
+            } else {
+                ""
+            };
+            include_str!("prompts/screenshots-url.md")
+                .trim_end()
+                .replace("{{url}}", &url.replace("{branch}", branch))
+                .replace("{{pr_note}}", pr_note)
+        }
+        None => String::new(),
     };
     // A worker runs with the plugin turned off, so it calls this binary by
     // its path (ADR-0001).
     let mut prompt = include_str!("prompts/worker.md")
         .replace("{{name}}", name)
         .replace("{{branch}}", branch)
-        .replace("{{screenshots}}", screenshots)
+        .replace("{{screenshots}}", &screenshots)
         .replace(
             "{{review}}",
             settings.review_command.as_deref().unwrap_or(DEFAULT_REVIEW),
@@ -963,5 +977,27 @@ mod tests {
         assert!(worker.contains(
             "stop and tell your orchestrator which acceptance criteria the last review found unmet and the fix it suggested"
         ));
+    }
+
+    #[test]
+    fn the_screenshot_steps_point_at_a_host_served_preview() {
+        let prompt = prompt_with(&settings(
+            "preview:\n  url: https://pr-{pr}.example.com/{branch}\n",
+        ));
+
+        assert!(prompt.contains(
+            "at\n  `https://pr-{pr}.example.com/issue-12`, with `{pr}` as its number, once"
+        ));
+        assert!(prompt.contains("If you can't take screenshots, say so in it instead.\n- Once"));
+        assert!(!prompt.contains("start the app"));
+        assert!(!prompt.contains("Stop the app"));
+        assert!(!prompt.contains("{{"));
+    }
+
+    #[test]
+    fn a_preview_url_without_a_pr_number_needs_no_note() {
+        let prompt = prompt_with(&settings("preview:\n  url: https://{branch}.example.com\n"));
+
+        assert!(prompt.contains("`https://issue-12.example.com` once it has deployed"));
     }
 }

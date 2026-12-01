@@ -122,7 +122,7 @@ Ask the orchestrator in plain words, and it runs these by the plugin's full path
 
 | Command | Does |
 | --- | --- |
-| `orchestral status` | Workers and their PRs, review verdicts, plan usage, budget used and whether the fleet is paused. |
+| `orchestral status` | Workers and their PRs, open PRs without a worker, review verdicts, plan usage, budget used and whether the fleet is paused. |
 | `orchestral pause` / `unpause` | Stop starting new workers and merging PRs, and start again. Running workers finish what they're doing, and approved PRs merge after `unpause`. |
 | `orchestral stop <worker>` / `resume <worker>` | Stop a worker and keep its work, then pick it up again later. |
 | `orchestral previews` | The running PR previews and their links. |
