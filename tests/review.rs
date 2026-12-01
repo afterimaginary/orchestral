@@ -165,7 +165,7 @@ fn two_failed_rounds_block_the_issue() {
     );
     assert_eq!(
         events.last().unwrap(),
-        "pr #40 (worker issue-12): review failed at 2222222 (round 2 of 2): issue #12 is now blocked, so clean up review-40 and issue-12, and move on"
+        "pr #40 (worker issue-12): review failed at 2222222 (round 2 of 2): issue #12 is now blocked and the PR stays open: ask the owner whether to carry it on, then clean up review-40 and issue-12"
     );
 }
 
@@ -212,8 +212,12 @@ fn the_author_s_second_failed_round_blocks_the_issue() {
         )
     );
     assert_eq!(
+        String::from_utf8_lossy(&second.stdout).trim_end(),
+        "Recorded: PR #40 failed review at 2222222. That was round 2 of 2, so its issue is now blocked. The PR stays open while the owner is asked whether to carry it on."
+    );
+    assert_eq!(
         repo.events().last().unwrap(),
-        "pr #40 (worker issue-12): review failed at 2222222 (round 2 of 2): issue #12 is now blocked, so clean up issue-12 and move on"
+        "pr #40 (worker issue-12): review failed at 2222222 (round 2 of 2): issue #12 is now blocked and the PR stays open: ask the owner whether to carry it on, then clean up issue-12"
     );
 }
 

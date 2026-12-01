@@ -19,6 +19,7 @@ v0.1.0 is released. Every part runs end to end, from a brief through planning, r
 ## Recently Done
 
 - `status` lists open PRs without a worker, with who merges them or `not routed` (#151)
+- A PR blocked after two review rounds stays open, and the orchestrator asks the owner whether to carry it on, with reminders after the worker is gone (#167)
 - A decided finding removed from a PR body records an event too (#165)
 - Planning makes "add CI" the first issue only when the policy's `require_ci` is on (#146)
 - A decided finding put back to `[pending]` in a PR body records an event, and workers are told to edit the current body (#159)

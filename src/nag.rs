@@ -2,7 +2,9 @@
 //! supervisor's minute tick. A worker waits on the owner while its issue is
 //! escalated with `needs-discussion`, while its session is blocked on
 //! input, or while its PR waits for the owner to merge it. A PR the owner
-//! was asked to merge keeps waiting on them after its worker is removed. Repeat notifications from one session are silent, so each reminder
+//! was asked to merge keeps waiting on them after its worker is removed,
+//! and so does a `blocked` issue the owner was asked about. Repeat
+//! notifications from one session are silent, so each reminder
 //! comes from a new one-shot session, which is stopped once it has sent it
 //! (ADR-0009).
 
@@ -60,10 +62,15 @@ pub enum Why {
 /// owner was asked to merge, which `merging` maps from its branch. A session
 /// blocked by a rate limit waits on the plan, not the owner, so `question`
 /// returns `None` for it. An asked PR whose worker is gone still waits, under
-/// the name `pr-<n>`.
+/// the name `pr-<n>`, and so does an escalated issue in `blocked` with no
+/// worker on it, under the name `issue-<n>`: a PR blocked after its review
+/// rounds frees its worker while the owner decides. Other escalations without
+/// a worker, such as a rejected proposal, keep the label only so nothing
+/// restarts them, and aren't reminded about.
 pub fn waiting(
     state: &State,
     escalated: &BTreeSet<u64>,
+    blocked: &BTreeSet<u64>,
     merging: &BTreeMap<String, u64>,
     question: impl Fn(&Worker) -> Option<String>,
 ) -> Vec<Waiting> {
@@ -101,6 +108,21 @@ pub fn waiting(
                     worker: format!("pr-{pr}"),
                     issue: 0,
                     why: Why::Merge(pr),
+                }),
+        )
+        .chain(
+            escalated
+                .intersection(blocked)
+                .filter(|&&issue| {
+                    !state
+                        .workers
+                        .values()
+                        .any(|worker| worker.issue == issue && worker.review_of.is_none())
+                })
+                .map(|&issue| Waiting {
+                    worker: format!("issue-{issue}"),
+                    issue,
+                    why: Why::Escalated,
                 }),
         )
         .collect()
@@ -144,13 +166,22 @@ pub fn due(nag: &Nag, gaps: &[u32], now: Timestamp) -> bool {
 
 /// The reminder's text: the worker, the question, and the issue's link.
 pub fn message(worker: &str, session_name: &str, question: &str, url: &str) -> String {
+    format!(
+        "{worker} ({session_name}) is waiting on you: {}",
+        workerless_message(question, url)
+    )
+}
+
+/// The reminder's text when no worker is left to name: the question and the
+/// link.
+fn workerless_message(question: &str, url: &str) -> String {
     let question = shorten(question.trim());
     let end = if question.ends_with(['.', '?', '!', '…']) {
         ""
     } else {
         "."
     };
-    format!("{worker} ({session_name}) is waiting on you: {question}{end} {url}")
+    format!("{question}{end} {url}")
 }
 
 /// One minute's work: stops reminder sessions that are done, then sends each
@@ -173,6 +204,7 @@ pub fn check(
     let main = crate::spawn::main_checkout(store.dir())?;
     let gaps = Policy::load_from(config, &main)?.settings.nag_minutes;
     let escalated = github::escalated(store);
+    let blocked = github::blocked(store);
     let open_prs = github::open_pr_snapshot(store)
         .ok()
         .flatten()
@@ -186,7 +218,7 @@ pub fn check(
             .filter(|(n, _)| state.asked.contains(n))
             .map(|(&n, pr)| (pr.branch.clone(), n))
             .collect();
-        let waiting = waiting(state, &escalated, &merging, |worker| {
+        let waiting = waiting(state, &escalated, &blocked, &merging, |worker| {
             session_question(jobs.as_deref(), worker)
         });
         let due: Vec<(Waiting, Option<String>, u64)> = track(&mut state.nags, &waiting, &gaps, now)
@@ -225,8 +257,9 @@ pub fn check(
             };
             let text = match &session_name {
                 Some(session_name) => message(&waiting.worker, session_name, &question, &url),
-                // Its worker is gone, so the PR is all there is to name.
-                None => format!("{question}. {url}"),
+                // Its worker is gone, so the PR or issue is all there is
+                // to name.
+                None => workerless_message(&question, &url),
             };
             let job_id = launch(claude, &main, &nag_name(&main, n), &text)?;
             Ok((text, job_id))

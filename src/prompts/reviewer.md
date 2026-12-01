@@ -8,6 +8,7 @@ read, the PR and its comments included.
 
 - {{review}}
 - Flag realistic failures in normal use, not speculative hardening.
+- Name each acceptance criterion the PR doesn't meet and the fix you suggest.
 - Note the PR's head commit when you start, from
   `gh pr view {{pr}} --json headRefOid`. Your verdict is for that commit.
 - Post your report as one PR comment starting with <!-- orchestral -->.
