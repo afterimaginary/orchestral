@@ -18,6 +18,7 @@ v0.1.0 is released. Every part runs end to end, from a brief through planning, r
 
 ## Recently Done
 
+- `/orchestral:init` sets a project up in one step, `doctor` accepts later Claude Code patch releases, and Orchestral is tested on Claude Code 2.1.327
 - `status` lists open PRs without a worker, with who merges them or `not routed` (#151)
 - A PR blocked after two review rounds stays open, and the orchestrator asks the owner whether to carry it on, with reminders after the worker is gone (#167)
 - A decided finding removed from a PR body records an event too (#165)

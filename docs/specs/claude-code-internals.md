@@ -1,6 +1,6 @@
 # Claude Code internals
 
-Orchestral relies on some Claude Code behaviour that isn't documented. This page records each format it reads, as seen on Claude Code 2.1.314. These can change in any release, so tests run from fixtures stored under the version they were captured from (`tests/fixtures/claude/<version>/`).
+Orchestral relies on some Claude Code behaviour that isn't documented. This page records each format it reads, as seen on Claude Code 2.1.314, and reread by `make e2e`'s `compatibility` run on 2.1.327. These can change in any release, so tests run from fixtures stored under the version they were captured from (`tests/fixtures/claude/<version>/`).
 
 ## Transcripts
 

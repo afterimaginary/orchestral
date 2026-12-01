@@ -445,7 +445,7 @@ uds:/tmp/cc-socks/41001.sock
 
 ### `orchestral init [--json]`
 
-Sets a repository up. First it checks that `claude` and `gh` are installed and logged in, that `git` works, and that Claude Code trusts the main checkout, and refuses, exiting `2`, naming the first problem. Then it:
+Sets a repository up. The plugin's `/orchestral:init` skill runs it by the plugin's full path and tells the owner what to set next. First it checks that `claude` and `gh` are installed and logged in, that `git` works, and that Claude Code trusts the main checkout, and refuses, exiting `2`, naming the first problem. Then it:
 
 1. Sets the policy up in the config directory ([policy spec](policy.md)), in the repository's file, or the global one when `origin` isn't on GitHub:
    - When the repository tracks `.orchestral/policy.md`, on `origin/main` or in the main checkout before the first push, and that file doesn't exist yet, it copies the tracked policy there and says to remove it from the repository with `git rm .orchestral/policy.md`.
@@ -483,7 +483,7 @@ Checks what a run needs and prints one line per check, as `ok`, `warn` or `FAIL`
 | Check | Fails or warns when |
 | --- | --- |
 | `repo` | Fails outside a git repository, in place of `trust`, `policy` and `hook`. |
-| `claude` | Fails when it's missing. Warns when its version isn't the one Orchestral was tested on, 2.1.314. |
+| `claude` | Fails when it's missing. Warns when its version is older than the one Orchestral was tested on, 2.1.327, or from a different minor release. A later patch of 2.1 passes, naming the tested version (ADR-0014). |
 | `auth` | Fails when `claude auth status` doesn't report `loggedIn`. |
 | `gh` | Fails when it's missing or `gh auth status` fails. |
 | `git` | Fails when it's missing. |
@@ -494,11 +494,11 @@ Checks what a run needs and prints one line per check, as `ok`, `warn` or `FAIL`
 | `tailscale` | Warns when it's missing or not running, since previews can run without it. |
 
 ```text
-ok   claude     2.1.314
+ok   claude     2.1.327
 ok   trust      Claude Code trusts /home/dev/app
 warn tailscale  not found; preview links won't reach other devices
 ```
 
 ```json
-{"checks":[{"name":"claude","status":"ok","detail":"2.1.314"}]}
+{"checks":[{"name":"claude","status":"ok","detail":"2.1.327"}]}
 ```

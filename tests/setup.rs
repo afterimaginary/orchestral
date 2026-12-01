@@ -13,7 +13,7 @@ use common::Stubs;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
-const VERSION: &str = "2.1.314 (Claude Code)\n";
+const VERSION: &str = "2.1.327 (Claude Code)\n";
 
 fn git(dir: &Path, args: &[&str]) -> Output {
     let output = Command::new("git")
@@ -184,6 +184,23 @@ fn doctor_warns_on_an_untested_claude_code() {
 
     assert_eq!(code, Some(0));
     assert_eq!(statuses["claude"], "warn");
+}
+
+#[test]
+fn doctor_accepts_a_later_patch_and_warns_on_an_earlier_one() {
+    for (version, status) in [
+        ("2.1.330 (Claude Code)\n", "ok"),
+        ("2.1.326 (Claude Code)\n", "warn"),
+        ("2.0.999 (Claude Code)\n", "warn"),
+    ] {
+        let repo = Repo::with(version, true, true);
+        repo.write_policy();
+
+        let (code, statuses) = repo.doctor();
+
+        assert_eq!(code, Some(0));
+        assert_eq!(statuses["claude"], status, "{version}");
+    }
 }
 
 #[test]

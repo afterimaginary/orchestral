@@ -51,13 +51,27 @@ fn text(output: &Output) -> String {
 
 /// Runs orchestral with its own config directory, so a run never reads or
 /// writes the operator's policy. Workers get it through their settings.
+/// `gh` keeps its login under the same variable, so it's pointed at the
+/// operator's config explicitly.
 fn orchestral(cwd: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_orchestral"))
         .args(args)
         .current_dir(cwd)
         .env("XDG_CONFIG_HOME", config_home())
+        .env("GH_CONFIG_DIR", gh_config_dir())
         .output()
         .unwrap()
+}
+
+/// Where the operator's `gh` keeps its login, as `gh` itself looks for it.
+fn gh_config_dir() -> PathBuf {
+    if let Some(dir) = std::env::var_os("GH_CONFIG_DIR") {
+        return PathBuf::from(dir);
+    }
+    match std::env::var_os("XDG_CONFIG_HOME") {
+        Some(dir) => PathBuf::from(dir).join("gh"),
+        None => PathBuf::from(std::env::var_os("HOME").expect("HOME is set")).join(".config/gh"),
+    }
 }
 
 fn config_home() -> PathBuf {
