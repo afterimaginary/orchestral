@@ -1,5 +1,7 @@
 # Orchestral
 
+[![verify](https://github.com/afterimaginary/orchestral/actions/workflows/verify.yml/badge.svg)](https://github.com/afterimaginary/orchestral/actions/workflows/verify.yml)
+
 A small workflow layer for Claude Code, as a plugin plus a Rust binary. Give it a brief, and it plans the work, runs a fleet of worker sessions, respects your budget, and brings you in for the designs and decisions that are yours.
 
 ![A real run: a worker takes a GitHub issue in a test repository to a reviewed PR, and `orchestral status` and `merge-check` show where it stands](docs/demo.gif)
@@ -12,6 +14,8 @@ Running several Claude Code sessions at once makes you the dispatcher. You split
 
 Orchestral does the bookkeeping. One session plans and dispatches, a small binary enforces the limits you set and keeps the fleet moving while you're away, and every question, design choice and merge that's yours to make comes to you in one place, with reminders until you answer. It has taken a project from a brief to a public release: [cc-notify-tts](https://github.com/afterimaginary/cc-notify-tts) was planned and built by an Orchestral fleet.
 
+Orchestral is also built partly by its own fleet. Many of the issues and PRs here were written by its workers and reviewed by fresh subagents, and the `untriaged` issues are follow-ups a worker found along the way, waiting for the owner to accept or close them.
+
 **Status:** early. Every part runs end to end, from planning through review to merge. Long unattended runs, such as a fleet idling for days, are still being tested ([#2](https://github.com/afterimaginary/orchestral/issues/2), [#44](https://github.com/afterimaginary/orchestral/issues/44)), so stay within reach on a first run.
 
 ## Quick start
@@ -23,11 +27,19 @@ claude plugin marketplace add afterimaginary/orchestral
 claude plugin install orchestral@afterimaginary --scope local
 ```
 
-Then open Claude Code in the project, accept the trust prompt, and in that session:
+Then open Claude Code in the project, accept the trust prompt, and run these in that session:
 
-1. Ask Claude to run the plugin's `orchestral init`. It creates your policy file.
-2. Set `fleet_token_budget` in that file: the tokens the fleet may use in a run, or `off` for no budget.
-3. Run `/orchestral:orchestrate plan from docs/brief.md`. Nothing is filed until you approve the plan.
+```text
+/orchestral:init
+```
+
+It checks your setup and creates your policy file. Set `fleet_token_budget` there, the tokens the fleet may use in a run or `off` for no budget, then:
+
+```text
+/orchestral:orchestrate plan from docs/brief.md
+```
+
+Nothing is filed until you approve the plan. The first session after an install builds the binary, which can take a minute.
 
 [Set up a project](#set-up-a-project) and [Run it](#run-it) have the details.
 
@@ -39,7 +51,7 @@ Claude decides and the binary enforces: the `orchestral` binary refuses anything
 
 ## Requirements
 
-- macOS or Linux, with Claude Code logged in (`claude auth status`). Orchestral is tested on Claude Code 2.1.314, and `doctor` warns on other versions.
+- macOS or Linux, with Claude Code logged in (`claude auth status`). Orchestral is tested on Claude Code 2.1.327, and `doctor` warns on older versions.
 - The GitHub CLI, logged in (`gh auth status`), and a project on GitHub
 - Rust 1.89 or later, to build the binary when the plugin is installed
 - Optional, for PR previews you can open from other devices: `portless` and Tailscale
@@ -68,7 +80,7 @@ claude --plugin-dir /path/to/orchestral
 ## Set up a project
 
 1. Open Claude Code in the project once and accept the trust prompt. Workers can't start in an untrusted folder.
-2. In that session, ask Claude to run the plugin's `orchestral init` by its full path, `~/.claude/plugins/cache/afterimaginary/orchestral/<version>/bin/orchestral`, where `<version>` is the newest folder there. Use the full path because another `orchestral` on `PATH` could be found first, and `init` writes the path of the binary it ran into the hook. The hook moves on to the newest installed version by itself when the plugin updates. It checks `claude`, `gh`, `git` and trust, creates a policy in your config directory, and installs a pre-push hook that stops workers pushing to `main`.
+2. In that session, run `/orchestral:init`. It checks `claude`, `gh`, `git` and trust, creates a policy in your config directory, and installs a pre-push hook that stops workers pushing to `main`. The hook names the plugin's binary, and moves on to the newest installed version by itself when the plugin updates.
 3. Edit the policy file `init` names. Set `fleet_token_budget`, the tokens the whole fleet may use in a run, or `off` for no budget. Below the settings, write your rules in plain words, such as "Ask me before changing auth or billing."
 
 The policy is yours, not the project's, so it lives outside the repository, in `~/.config/orchestral` (or `$XDG_CONFIG_HOME/orchestral`), and workers can't change it from a branch. `policy.md` there applies to every repository, and `<owner>/<repo>/policy.md` to one GitHub repository, overriding the global settings one by one and adding its rules after the global ones. `orchestral policy` shows the result. If a project keeps its policy in `.orchestral/policy.md`, `init` moves it to your config directory.
@@ -118,7 +130,13 @@ Either way, a PR merges only once a CI check on it has succeeded. For a reposito
 
 ## Keep an eye on it
 
-Ask the orchestrator in plain words, and it runs these by the plugin's full path. To run one yourself, use the full path from [Set up a project](#set-up-a-project).
+Ask the orchestrator in plain words, and it runs these for you. To run one yourself from a terminal in the project:
+
+```bash
+"$(ls -t ~/.claude/plugins/cache/afterimaginary/orchestral/*/target/release/orchestral | head -n 1)" status
+```
+
+That runs the newest build of the installed plugin. A bare `orchestral` could find another one on `PATH` first.
 
 | Command | Does |
 | --- | --- |
@@ -157,6 +175,7 @@ Both clear the caller's Claude Code session variables, so they run as if from a 
 
 ## Documentation
 
+- [`STATE.md`](STATE.md): where the project stands and what's next
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md): how the parts fit together
 - [`docs/decisions/`](docs/decisions/): decision records
 - [`docs/specs/`](docs/specs/): expected behaviour

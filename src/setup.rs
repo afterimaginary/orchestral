@@ -16,9 +16,9 @@ use crate::policy::{self, Files, Policy, TRACKED_PATH};
 use crate::spawn::main_checkout;
 use crate::state::Store;
 
-/// The Claude Code version the undocumented formats were captured from
-/// (`docs/specs/claude-code-internals.md`).
-pub const TESTED_CLAUDE: &str = "2.1.314";
+/// The Claude Code version `make e2e` last passed on, rereading the
+/// undocumented formats (`docs/specs/claude-code-internals.md`).
+pub const TESTED_CLAUDE: &str = "2.1.327";
 
 const BLOCK_START: &str = "# >>> orchestral >>>";
 const BLOCK_END: &str = "# <<< orchestral <<<";
@@ -349,6 +349,8 @@ fn claude_version() -> Check {
             let version = out.split_whitespace().next().unwrap_or_default().to_owned();
             if version == TESTED_CLAUDE {
                 ok("claude", version)
+            } else if is_later_patch(&version, TESTED_CLAUDE) {
+                ok("claude", format!("{version} (tested on {TESTED_CLAUDE})"))
             } else {
                 warn(
                     "claude",
@@ -357,6 +359,21 @@ fn claude_version() -> Check {
             }
         }
         _ => fail("claude", "not found; install Claude Code"),
+    }
+}
+
+/// Whether `version` is a later patch of `tested`: Claude Code ships patch
+/// releases often, and they rarely change the formats Orchestral reads.
+fn is_later_patch(version: &str, tested: &str) -> bool {
+    let parse = |v: &str| -> Option<(String, u64)> {
+        let (minor, patch) = v.rsplit_once('.')?;
+        Some((minor.to_owned(), patch.parse().ok()?))
+    };
+    match (parse(version), parse(tested)) {
+        (Some((minor, patch)), Some((tested_minor, tested_patch))) => {
+            minor == tested_minor && patch > tested_patch
+        }
+        _ => false,
     }
 }
 
