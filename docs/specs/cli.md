@@ -233,12 +233,22 @@ Hooks that stop a worker by accident doing what only the owner or the supervisor
 
 `hook worker-guard` is the `PreToolUse` hook on `Bash` in every worker's settings. It reads the hook event on stdin and prints a deny decision, with a reason the worker sees, for:
 
-- `gh pr merge`, and `gh api` on `…/pulls/<n>/merge`
-- `gh pr review` with `--approve` or `-a`, and `gh api` with `event=APPROVE`
+- `gh pr merge`; `gh api`, `curl`, `wget`, `http` or `xh` on `…/pulls/<n>/merge`; and a `gh api` or HTTP call whose command or `--input` file has the GraphQL `mergePullRequest` or `enablePullRequestAutoMerge` mutation
+- `gh pr review` with `--approve` or `-a`; `gh api` with `event=APPROVE`; and a `gh api` or HTTP call with `addPullRequestReview` or `submitPullRequestReview` and `APPROVE`
 - `git push` with a refspec whose destination is `main`, or with `--all` or `--mirror`
-- `/approve`, `/hold` or `/unhold` as a word in a command that posts through `gh pr comment`, `gh issue comment`, `gh pr review` or `gh api`, or in a body file it names with `--body-file`, `-F`, or `-F body=@<file>` (ADR-0005). The whole command is checked, so a heredoc body counts.
+- `git push` with an argument the shell fills in, from a variable (`$BRANCH`) or a command substitution (`$(…)` or backticks), since the guard can't read the target
+- `git push --no-verify`, and any `git` command that mentions `core.hooksPath`, such as `git -c core.hooksPath=… push` or `git config core.hooksPath …`
+- `gh alias set` and `gh alias import`, and any `git` command with an `alias.` setting, such as `git config alias.…` or `git -c alias.…=…`
+- `gh auth token` and `--show-token`, which print the GitHub token for use outside `gh`
+- a word that unsets or sets `ORCHESTRAL_WORKER`, as in `env -u ORCHESTRAL_WORKER`, `unset ORCHESTRAL_WORKER` or `ORCHESTRAL_WORKER= git push`, and `env -i`, which clears it
+- `/approve`, `/hold` or `/unhold` as a word in a command that posts through `gh pr comment`, `gh issue comment`, `gh pr review` or `gh api`, or in a body file it names with `--body-file`, `-F`, `-F body=@<file>` or `--input` (ADR-0005). The whole command is checked, so a heredoc body counts.
+- a body such a command gives inline that the shell fills in, as in `--body "$(cat file)"` or `-b "$BODY"`, unless it's a heredoc inside the substitution, and a body file it can't read
+
+A shell's `-c` script (`bash -c`, `sh -lc` and the like) and `eval`'s arguments are checked as commands of their own. An interpreter's inline code (`python3 -c`, `node -e`, `perl -e`, or code on stdin with `-`) is denied when it names `gh` or `git` as a word, since the guard can't read what it runs.
 
 Commands are split at `;`, `&`, `|`, parentheses and newlines, with quotes and line continuations removed. Flags before a subcommand, such as `gh -R owner/app pr merge` or `git -C app push`, are skipped. Anything else is allowed, with no output.
+
+What it still can't catch, because the command isn't in the text it reads: a script file (`bash merge.sh`, `python3 merge.py`), a script piped into a shell, a body piped in on stdin (`--body-file -`), git config set through `GIT_CONFIG_*` variables, a token read from the environment, a URL assembled from variables, and a `gh` extension. The unit test `known_bypasses_documented` keeps this list honest. Server-side branch protection is what stops a determined session.
 
 `hook pre-push` is a git pre-push hook. When `ORCHESTRAL_WORKER` is set, it rejects a push whose remote ref is `refs/heads/main`. Without it, as in the owner's own shell, every push goes through. Installing it into a project is separate.
 
