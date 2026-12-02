@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.2.1 (2026-12-02)
+
+### Worker guard
+
+- The guard blocks more ways around it: shell `-c` scripts and `eval`, inline interpreter code that runs `gh` or `git`, push targets filled in by the shell, `gh` and `git` aliases, `gh auth token`, REST and GraphQL merges and approvals, `--no-verify` and `core.hooksPath`, unsetting `ORCHESTRAL_WORKER`, and comment bodies it can't read.
+- The CLI spec and `SECURITY.md` list what the guard leaves to branch protection, and the `known_bypasses_documented` test keeps that list current.
+
+### Docs
+
+- The README explains branch protection and adds it to setup.
+- Approving a PR with `/approve` now asks for a line on what you checked, so the approval shows on GitHub.
+- The default branch must be `main` for now (#178).
+- `STATE.md` lives in `docs/process/`.
+
+### Internal
+
+- GitHub polling is split into one function per entity, with no change in behaviour.
+
 ## 0.2.0 (2026-12-01)
 
 ### Setup
