@@ -233,12 +233,22 @@ Hooks that stop a worker by accident doing what only the owner or the supervisor
 
 `hook worker-guard` is the `PreToolUse` hook on `Bash` in every worker's settings. It reads the hook event on stdin and prints a deny decision, with a reason the worker sees, for:
 
-- `gh pr merge`, and `gh api` on `…/pulls/<n>/merge`
-- `gh pr review` with `--approve` or `-a`, and `gh api` with `event=APPROVE`
+- `gh pr merge`; a `gh api` or HTTP (`curl`, `wget`, `http`, `xh`) call on `…/pulls/<n>/merge`, `…/merges` or `…/git/refs/heads/main`; and a `gh api` or HTTP call whose words, or a file it sends (`--input`, `-F <name>=@<file>`, `@<file>`), have the GraphQL `mergePullRequest`, `enablePullRequestAutoMerge`, `enqueuePullRequest` or `mergeBranch` mutation
+- `gh pr review` with `--approve` or `-a`, and a `gh api` or HTTP call whose words or files have `APPROVE` as a word, such as `event=APPROVE`
 - `git push` with a refspec whose destination is `main`, or with `--all` or `--mirror`
-- `/approve`, `/hold` or `/unhold` as a word in a command that posts through `gh pr comment`, `gh issue comment`, `gh pr review` or `gh api`, or in a body file it names with `--body-file`, `-F`, or `-F body=@<file>` (ADR-0005). The whole command is checked, so a heredoc body counts.
+- `git push` with an argument the shell fills in, from a variable (`"$BRANCH"`) or a command substitution (`$(…)` or backticks), since the guard can't read the target. A `$` inside single quotes or escaped isn't filled in, so it doesn't count.
+- `git push --no-verify` (or a prefix of it, which git accepts), `git -c core.hooksPath=…`, and `git config` setting `core.hooksPath`
+- `gh alias set` and `gh alias import`, `git -c alias.…`, and `git config` setting an `alias.` key
+- `gh auth token` and `--show-token`, which print the GitHub token for use outside `gh`
+- unsetting or setting `ORCHESTRAL_WORKER`: `unset ORCHESTRAL_WORKER`, `env -u ORCHESTRAL_WORKER`, `export -n ORCHESTRAL_WORKER`, an assignment that leaves it empty or fills it from the shell (`ORCHESTRAL_WORKER= git push`), and `env -i`, which clears it. Naming the variable otherwise, as in `grep ORCHESTRAL_WORKER`, is fine.
+- `/approve`, `/hold` or `/unhold` as a word in a command that posts through `gh pr comment`, `gh issue comment`, `gh pr review` or `gh api`, or in a body file it names with `--body-file`, `-F`, `-F body=@<file>` or `--input` (ADR-0005). The whole command is checked, so a heredoc body, or a file the command writes before posting it, counts.
+- a body such a command gives inline that the shell fills in, as in `--body "$(cat file)"`, `-b "$BODY"` or a body file named by a variable. A heredoc inside the substitution, as in `--body "$(cat <<'EOF' … EOF)"`, can be read, so it's allowed unless its delimiter is unquoted and its text expands something itself.
+
+A shell's `-c` script (the first operand after `-c`, as in `bash -c`, `sh -lc` or `bash -c -- …`), `eval`'s arguments, and `git rebase -x`/`--exec` commands are checked as commands of their own. An interpreter's inline code (`python3 -c`, `node -e`, `node --eval=…`, `perl -e`, or code on stdin from `-` or a heredoc) is denied when it names `gh` or `git` as a word, since the guard can't read what it runs. A script or module (`python3 check.py`, `python3 -m pip …`) isn't read.
 
 Commands are split at `;`, `&`, `|`, parentheses and newlines, with quotes and line continuations removed. Flags before a subcommand, such as `gh -R owner/app pr merge` or `git -C app push`, are skipped. Anything else is allowed, with no output.
+
+What it still can't catch, because the command isn't in the text it reads: a script file (`bash merge.sh`, `python3 merge.py`), a script piped into a shell or interpreter, a body piped in on stdin (`--body-file -`) or copied into place by the same command, git config set through `GIT_CONFIG_*` variables, a token read from the environment, a URL built from variables, a `gh` extension, an attached `bash -c'…'`, and GitHub API writes it doesn't know, such as the contents API committing to `main`. The unit test `known_bypasses_documented` keeps this list honest. Server-side branch protection is what stops a determined session.
 
 `hook pre-push` is a git pre-push hook. When `ORCHESTRAL_WORKER` is set, it rejects a push whose remote ref is `refs/heads/main`. Without it, as in the owner's own shell, every push goes through. Installing it into a project is separate.
 
