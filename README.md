@@ -174,12 +174,6 @@ Stubs can't catch a change in Claude Code itself, so `tests/e2e.rs` holds real r
 
 Both clear the caller's Claude Code session variables, so they run as if from a plain terminal.
 
-## How this was built
-
-I wrote the brief and made the calls recorded in [`docs/decisions/`](docs/decisions/). A fleet of Claude Code sessions wrote the code, one issue and PR at a time. I read every PR's diff and approved each merge from the session rather than on GitHub, which is why the PRs show no GitHub review and most commits fall on a few dates. From now on, my approvals are `/approve` comments on the PR, with a line on what I checked.
-
-The decision records show where testing changed the design. ADR-0004, for example, found that Claude Code's auto mode let a worker merge a PR it was told never to merge, so Orchestral gained the worker guard and pre-push hook rather than relying on the model.
-
 ## Documentation
 
 - [`docs/process/STATE.md`](docs/process/STATE.md): where the project stands and what's next
