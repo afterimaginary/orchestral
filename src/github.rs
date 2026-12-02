@@ -367,6 +367,7 @@ enum CommentKind {
     Review { state: String },
 }
 
+/// Reads open issues and PRs, and the comments since the last poll.
 fn fetch(
     gh: &Path,
     main: &Path,
@@ -418,72 +419,14 @@ fn fetch(
     }
     for pr in prs {
         let known = old.and_then(|old| old.prs.get(&pr.number));
-        let mut reviews = BTreeSet::new();
-        for review in pr.reviews {
-            // A review that only holds inline comments has no body of its
-            // own; its comments are reported one by one.
-            // A pending review isn't submitted yet, so it's read again until
-            // it is.
-            if review.state == "PENDING" {
-                continue;
-            }
-            let empty = review.body.trim().is_empty() && review.state == "COMMENTED";
-            if !empty
-                && !known.is_some_and(|known| known.reviews.contains(&review.id))
-                && !is_ours(&review.body)
-            {
-                comments.push(Comment {
-                    number: pr.number,
-                    on_pr: true,
-                    author: review.author.map(|author| author.login).unwrap_or_default(),
-                    body: review.body,
-                    kind: CommentKind::Review {
-                        state: review.state,
-                    },
-                    created_at: None,
-                });
-            }
-            reviews.insert(review.id);
-        }
+        let reviews = review_comments(pr.number, pr.reviews, known, &mut comments);
         let conflicting = match pr.mergeable.as_str() {
             "CONFLICTING" => true,
             "MERGEABLE" => false,
             // `UNKNOWN` while GitHub works it out, as after main moves.
             _ => known.is_some_and(|known| known.conflicting),
         };
-        let decided_before = known.map(|known| known.decided.clone()).unwrap_or_default();
-        let decided = match findings::parse(&pr.body) {
-            Ok(found) => {
-                let mut decided = BTreeMap::new();
-                let mut gone = decided_before.clone();
-                for finding in found {
-                    gone.remove(&finding.text);
-                    match finding.outcome {
-                        findings::Outcome::Pending => {
-                            if let Some(tag) = decided_before.get(&finding.text) {
-                                undecided.push(Undecided {
-                                    pr: pr.number,
-                                    text: finding.text,
-                                    tag: tag.clone(),
-                                    removed: false,
-                                });
-                            }
-                        }
-                        outcome => {
-                            decided.insert(finding.text, outcome.to_string());
-                        }
-                    }
-                }
-                undecided.extend(gone.into_iter().map(|(text, tag)| Undecided {
-                    pr: pr.number,
-                    text,
-                    tag,
-                    removed: true,
-                }));
-                decided
-            }
-            Err(_) => decided_before,
-        };
+        let decided = decided_findings(pr.number, &pr.body, known, &mut undecided);
         snapshot.prs.insert(
             pr.number,
             Pr {
@@ -500,89 +443,208 @@ fn fetch(
     }
     // Comments are read only after a first snapshot, from where the last
     // successful poll started.
-    if let Some(since) = old.and_then(|old| old.polled_at) {
-        let since = since - OVERLAP;
-        // Whole seconds, rounded down, as GitHub expects.
-        let since_param = format!(
-            "since={}",
-            Timestamp::from_second(since.as_second()).unwrap_or(since)
-        );
-        // After downtime or backoff the window can hold more than a page.
-        let comments_at = |endpoint: &str| -> Result<Vec<GhComment>, Failure> {
-            gh_pages(
-                gh,
-                main,
-                &[
-                    "api",
-                    "--method",
-                    "GET",
-                    "--paginate",
-                    &format!("repos/{{owner}}/{{repo}}/{endpoint}"),
-                    "-f",
-                    &since_param,
-                    "-f",
-                    "per_page=100",
-                ],
-            )
-        };
-        let conversation = comments_at("issues/comments")?;
-        let inline = comments_at("pulls/comments")?;
-        let seen = old.map(|old| &old.seen_comments);
-        let mut add = |prefix: &str, comment: GhComment, inline: bool| {
-            // The query returns comments updated since, so an old comment
-            // edited now is left out.
-            if comment.created_at < since {
-                return;
-            }
-            let id = format!("{prefix}{}", comment.id);
-            let new = !seen.is_some_and(|seen| seen.contains(&id));
-            snapshot.seen_comments.insert(id);
-            let url = if inline {
-                &comment.pull_request_url
-            } else {
-                &comment.issue_url
-            };
-            let Some(number) = url.as_deref().and_then(number_from_url) else {
-                return;
-            };
-            if !new || is_ours(&comment.body) {
-                return;
-            }
-            // A PR's conversation comments come from the issues endpoint
-            // too, and only their page link tells them apart.
-            let on_pr = inline
-                || comment
-                    .html_url
-                    .as_deref()
-                    .is_some_and(|url| url.contains("/pull/"));
-            comments.push(Comment {
-                number,
-                on_pr,
-                author: comment.user.map(|user| user.login).unwrap_or_default(),
-                body: comment.body,
-                kind: if inline {
-                    CommentKind::Inline {
-                        path: comment.path.unwrap_or_default(),
-                        line: comment.line,
-                    }
-                } else {
-                    CommentKind::Conversation
-                },
-                created_at: Some(comment.created_at),
-            });
-        };
-        for comment in conversation {
-            add("c", comment, false);
-        }
-        for comment in inline {
-            add("r", comment, true);
-        }
+    if let Some(old) = old
+        && let Some(since) = old.polled_at
+    {
+        let (seen, new) = new_comments(gh, main, old, since)?;
+        snapshot.seen_comments = seen;
+        comments.extend(new);
     }
     Ok(Fetched {
         snapshot,
         comments,
         undecided,
     })
+}
+
+/// Adds a PR's new submitted reviews to `comments`, and returns the ids of
+/// every submitted review on it.
+fn review_comments(
+    number: u64,
+    reviews: Vec<GhReview>,
+    known: Option<&Pr>,
+    comments: &mut Vec<Comment>,
+) -> BTreeSet<String> {
+    let mut ids = BTreeSet::new();
+    for review in reviews {
+        // A review that only holds inline comments has no body of its
+        // own; its comments are reported one by one.
+        // A pending review isn't submitted yet, so it's read again until
+        // it is.
+        if review.state == "PENDING" {
+            continue;
+        }
+        let empty = review.body.trim().is_empty() && review.state == "COMMENTED";
+        if !empty
+            && !known.is_some_and(|known| known.reviews.contains(&review.id))
+            && !is_ours(&review.body)
+        {
+            comments.push(Comment {
+                number,
+                on_pr: true,
+                author: review.author.map(|author| author.login).unwrap_or_default(),
+                body: review.body,
+                kind: CommentKind::Review {
+                    state: review.state,
+                },
+                created_at: None,
+            });
+        }
+        ids.insert(review.id);
+    }
+    ids
+}
+
+/// A PR body's decided findings, text to tag. Adds each one the last poll
+/// saw decided that's back to `[pending]` or gone to `undecided`. A body
+/// whose section doesn't parse keeps the last poll's.
+fn decided_findings(
+    number: u64,
+    body: &str,
+    known: Option<&Pr>,
+    undecided: &mut Vec<Undecided>,
+) -> BTreeMap<String, String> {
+    let decided_before = known.map(|known| known.decided.clone()).unwrap_or_default();
+    let Ok(found) = findings::parse(body) else {
+        return decided_before;
+    };
+    let mut decided = BTreeMap::new();
+    let mut gone = decided_before.clone();
+    for finding in found {
+        gone.remove(&finding.text);
+        match finding.outcome {
+            findings::Outcome::Pending => {
+                if let Some(tag) = decided_before.get(&finding.text) {
+                    undecided.push(Undecided {
+                        pr: number,
+                        text: finding.text,
+                        tag: tag.clone(),
+                        removed: false,
+                    });
+                }
+            }
+            outcome => {
+                decided.insert(finding.text, outcome.to_string());
+            }
+        }
+    }
+    undecided.extend(gone.into_iter().map(|(text, tag)| Undecided {
+        pr: number,
+        text,
+        tag,
+        removed: true,
+    }));
+    decided
+}
+
+/// Conversation and inline comments posted since the last poll started,
+/// less the overlap. Returns the ids seen in that window, and the new
+/// comments that aren't Orchestral's own.
+fn new_comments(
+    gh: &Path,
+    main: &Path,
+    old: &Snapshot,
+    since: Timestamp,
+) -> Result<(BTreeSet<String>, Vec<Comment>), Failure> {
+    let since = since - OVERLAP;
+    // Whole seconds, rounded down, as GitHub expects.
+    let since_param = format!(
+        "since={}",
+        Timestamp::from_second(since.as_second()).unwrap_or(since)
+    );
+    // After downtime or backoff the window can hold more than a page.
+    let comments_at = |endpoint: &str| -> Result<Vec<GhComment>, Failure> {
+        gh_pages(
+            gh,
+            main,
+            &[
+                "api",
+                "--method",
+                "GET",
+                "--paginate",
+                &format!("repos/{{owner}}/{{repo}}/{endpoint}"),
+                "-f",
+                &since_param,
+                "-f",
+                "per_page=100",
+            ],
+        )
+    };
+    let conversation = comments_at("issues/comments")?;
+    let inline = comments_at("pulls/comments")?;
+    let mut seen = BTreeSet::new();
+    let mut comments = Vec::new();
+    let mut add = |prefix: &str, comment: GhComment, inline: bool| {
+        // The query returns comments updated since, so an old comment
+        // edited now is left out.
+        if comment.created_at < since {
+            return;
+        }
+        let id = format!("{prefix}{}", comment.id);
+        let new = !old.seen_comments.contains(&id);
+        seen.insert(id);
+        let url = if inline {
+            &comment.pull_request_url
+        } else {
+            &comment.issue_url
+        };
+        let Some(number) = url.as_deref().and_then(number_from_url) else {
+            return;
+        };
+        if !new || is_ours(&comment.body) {
+            return;
+        }
+        // A PR's conversation comments come from the issues endpoint
+        // too, and only their page link tells them apart.
+        let on_pr = inline
+            || comment
+                .html_url
+                .as_deref()
+                .is_some_and(|url| url.contains("/pull/"));
+        comments.push(Comment {
+            number,
+            on_pr,
+            author: comment.user.map(|user| user.login).unwrap_or_default(),
+            body: comment.body,
+            kind: if inline {
+                CommentKind::Inline {
+                    path: comment.path.unwrap_or_default(),
+                    line: comment.line,
+                }
+            } else {
+                CommentKind::Conversation
+            },
+            created_at: Some(comment.created_at),
+        });
+    };
+    for comment in conversation {
+        add("c", comment, false);
+    }
+    for comment in inline {
+        add("r", comment, true);
+    }
+    Ok((seen, comments))
+}
+
+/// The workers in the state, looked up by issue or PR branch.
+struct Workers<'a>(&'a State);
+
+impl<'a> Workers<'a> {
+    fn for_issue(&self, number: u64) -> Option<&'a str> {
+        self.0
+            .workers
+            .iter()
+            .find(|(_, worker)| worker.issue == number)
+            .map(|(name, _)| name.as_str())
+    }
+
+    fn for_branch(&self, branch: &str) -> Option<&'a str> {
+        self.0
+            .workers
+            .iter()
+            .find(|(_, worker)| worker.branch == branch)
+            .map(|(name, _)| name.as_str())
+    }
 }
 
 /// The event lines between the last snapshot and this poll.
@@ -593,24 +655,20 @@ fn changes(
     gh: &Path,
     main: &Path,
 ) -> Result<Vec<String>, Failure> {
-    let mut lines = Vec::new();
-    let worker_for_issue = |number: u64| {
-        state
-            .workers
-            .iter()
-            .find(|(_, worker)| worker.issue == number)
-            .map(|(name, _)| name.as_str())
-    };
-    let worker_for_branch = |branch: &str| {
-        state
-            .workers
-            .iter()
-            .find(|(_, worker)| worker.branch == branch)
-            .map(|(name, _)| name.as_str())
-    };
+    let workers = Workers(state);
+    let mut lines = issue_changes(old, &new.snapshot, &workers);
+    lines.extend(open_pr_changes(old, &new.snapshot, &workers));
+    lines.extend(undecided_changes(new, &workers));
+    lines.extend(closed_pr_changes(old, &new.snapshot, &workers, gh, main)?);
+    lines.extend(comment_changes(old, new, &workers));
+    Ok(lines)
+}
 
+/// Issues opened, approved or closed.
+fn issue_changes(old: &Snapshot, new: &Snapshot, workers: &Workers) -> Vec<String> {
+    let mut lines = Vec::new();
     let untriaged = |issue: &Issue| issue.labels.iter().any(|label| label == UNTRIAGED);
-    for (number, issue) in &new.snapshot.issues {
+    for (number, issue) in &new.issues {
         match old.issues.get(number) {
             None => {
                 let labels = match issue.labels.is_empty() {
@@ -634,8 +692,8 @@ fn changes(
         }
     }
     for (number, issue) in &old.issues {
-        if !new.snapshot.issues.contains_key(number) {
-            lines.push(match worker_for_issue(*number) {
+        if !new.issues.contains_key(number) {
+            lines.push(match workers.for_issue(*number) {
                 Some(worker) => format!(
                     "issue #{number} \"{}\" closed (worker {worker}): stop the worker if it's still on it",
                     issue.title
@@ -650,9 +708,15 @@ fn changes(
             });
         }
     }
+    lines
+}
 
-    for (number, pr) in &new.snapshot.prs {
-        let worker = worker_for_branch(&pr.branch);
+/// Open PRs that were opened, became ready, started conflicting, or have a
+/// new CI result.
+fn open_pr_changes(old: &Snapshot, new: &Snapshot, workers: &Workers) -> Vec<String> {
+    let mut lines = Vec::new();
+    for (number, pr) in &new.prs {
+        let worker = workers.for_branch(&pr.branch);
         let subject = pr_subject(*number, pr, worker);
         let before = old.prs.get(number);
         if before.is_none() {
@@ -697,9 +761,15 @@ fn changes(
             }
         }
     }
+    lines
+}
+
+/// Decided findings put back to `[pending]` or removed from a PR body.
+fn undecided_changes(new: &Fetched, workers: &Workers) -> Vec<String> {
+    let mut lines = Vec::new();
     for undecided in &new.undecided {
         let pr = &new.snapshot.prs[&undecided.pr];
-        let worker = worker_for_branch(&pr.branch);
+        let worker = workers.for_branch(&pr.branch);
         let subject = pr_subject(undecided.pr, pr, worker);
         let (change, restore) = if undecided.removed {
             (
@@ -723,11 +793,23 @@ fn changes(
             undecided.text
         ));
     }
+    lines
+}
+
+/// PRs no longer open, merged or closed, read from GitHub.
+fn closed_pr_changes(
+    old: &Snapshot,
+    new: &Snapshot,
+    workers: &Workers,
+    gh: &Path,
+    main: &Path,
+) -> Result<Vec<String>, Failure> {
+    let mut lines = Vec::new();
     for (number, pr) in &old.prs {
-        if new.snapshot.prs.contains_key(number) {
+        if new.prs.contains_key(number) {
             continue;
         }
-        let worker = worker_for_branch(&pr.branch);
+        let worker = workers.for_branch(&pr.branch);
         let subject = pr_subject(*number, pr, worker);
         // Failing here fails the poll, so the outcome is read again rather
         // than guessed.
@@ -746,7 +828,13 @@ fn changes(
             (false, None) => format!("{subject}: closed without merging: no action needed"),
         });
     }
+    Ok(lines)
+}
 
+/// New comments and reviews, each passed to its worker or to the
+/// orchestrator.
+fn comment_changes(old: &Snapshot, new: &Fetched, workers: &Workers) -> Vec<String> {
+    let mut lines = Vec::new();
     for comment in &new.comments {
         let quoted = quote(&comment.body);
         let author = &comment.author;
@@ -757,14 +845,14 @@ fn changes(
             .or_else(|| old.prs.get(&comment.number));
         let (subject, worker) = match pr {
             Some(pr) => {
-                let worker = worker_for_branch(&pr.branch);
+                let worker = workers.for_branch(&pr.branch);
                 (pr_subject(comment.number, pr, worker), worker)
             }
             // A PR closed before the last poll is no longer in either
             // snapshot.
             None if comment.on_pr => (format!("pr #{}", comment.number), None),
             None => {
-                let worker = worker_for_issue(comment.number);
+                let worker = workers.for_issue(comment.number);
                 let title = new
                     .snapshot
                     .issues
@@ -803,7 +891,7 @@ fn changes(
         };
         lines.push(format!("{subject}: {what}: {action}"));
     }
-    Ok(lines)
+    lines
 }
 
 /// The event for a merged PR, from the poll or the supervisor's merge:
