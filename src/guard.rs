@@ -67,7 +67,7 @@ pub fn pre_push() -> Result<(), Failure> {
 const MERGE: &str = "Merging a PR is denied.";
 const APPROVE: &str = "Approving a PR is denied.";
 const PUSH_MAIN: &str = "Pushing to main is denied.";
-const PUSH_UNREAD: &str = "A push whose target is a variable or command substitution is denied, since the guard can't read it. Name the branch, or push `HEAD`.";
+const PUSH_UNREAD: &str = "A push whose arguments come from a variable or command substitution is denied, since the guard can't read them. Name the branch, or push `HEAD`.";
 const HOOKS: &str = "Skipping or replacing git hooks is denied.";
 const ALIAS: &str = "Defining a gh or git alias is denied, since the guard can't see what it runs.";
 const TOKEN: &str = "Reading the GitHub token is denied. Make GitHub calls through `gh`.";
@@ -77,32 +77,38 @@ const INLINE: &str = "Running gh or git from an interpreter's inline code is den
 const BODY_UNREAD: &str = "Posting a body the guard can't read is denied. Put the text in the command, or in a file it names.";
 const POSTS: &str = "Posting /approve, /hold or /unhold is denied, since the owner uses them.";
 
+/// Marks, in a word from `segments`, a `$` or backtick the shell expands:
+/// one outside single quotes and not escaped.
+const EXPANDS: char = '\u{1}';
+
+/// GraphQL mutations that merge, or queue a merge.
+const MERGE_MUTATIONS: &[&str] = &[
+    "mergePullRequest",
+    "enablePullRequestAutoMerge",
+    "enqueuePullRequest",
+    "mergeBranch",
+];
+
 /// Why `command` is denied, if it is. Relative body files are read from
-/// `cwd`. A shell's `-c` script and `eval`'s arguments are checked as
-/// commands of their own.
+/// `cwd`. A shell's `-c` script, `eval`'s arguments and `git rebase --exec`
+/// are checked as commands of their own.
 fn denial(command: &str, cwd: &Path) -> Option<&'static str> {
     let segments = segments(command);
     let mut posting = vec![];
-    let mut calls_api = false;
+    let mut api_texts = vec![];
     for words in &segments {
         if let Some(reason) = wrapped(words, command, cwd).or_else(|| worker_env(words)) {
             return Some(reason);
         }
-        if words.iter().any(|w| is_http_client(w)) {
-            calls_api = true;
-            if words.iter().any(|w| is_merge_url(w)) {
-                return Some(MERGE);
-            }
-        }
         if let Some(gh) = words.iter().position(|w| is_program(w, "gh")) {
             let args = &words[gh + 1..];
             let names = subcommand(args, &["-R", "--repo"]);
-            let approves = args.iter().any(|a| a == "--approve" || a == "-a")
-                || args.iter().any(|a| a.eq_ignore_ascii_case("event=APPROVE"));
-            if names.starts_with(&["pr", "merge"]) || is_api_merge(args) {
+            if names.starts_with(&["pr", "merge"]) {
                 return Some(MERGE);
             }
-            if (names.starts_with(&["pr", "review"]) || names.starts_with(&["api"])) && approves {
+            if names.starts_with(&["pr", "review"])
+                && args.iter().any(|a| a == "--approve" || a == "-a")
+            {
                 return Some(APPROVE);
             }
             if names.starts_with(&["alias", "set"]) || names.starts_with(&["alias", "import"]) {
@@ -111,78 +117,157 @@ fn denial(command: &str, cwd: &Path) -> Option<&'static str> {
             if names.starts_with(&["auth", "token"]) || args.iter().any(|a| a == "--show-token") {
                 return Some(TOKEN);
             }
-            calls_api |= names.starts_with(&["api"]);
+            if names.starts_with(&["api"]) {
+                api_texts.extend(api_text(words, command, cwd));
+            }
             if names.starts_with(&["pr", "comment"])
                 || names.starts_with(&["issue", "comment"])
                 || names.starts_with(&["pr", "review"])
                 || names.starts_with(&["api"])
             {
-                if body_values(args).any(hides_text) {
+                if body_values(args).any(body_hides_text)
+                    || body_files(words).iter().any(|file| file.contains(EXPANDS))
+                {
                     return Some(BODY_UNREAD);
                 }
                 posting.push(words);
             }
+        } else if words.iter().any(|w| is_http_client(w)) {
+            api_texts.extend(api_text(words, command, cwd));
         }
-        if let Some(git) = words.iter().position(|w| is_program(w, "git")) {
-            let args = &words[git + 1..];
-            if let Some(reason) = git_denial(args) {
-                return Some(reason);
-            }
+        if let Some(git) = words.iter().position(|w| is_program(w, "git"))
+            && let Some(reason) = git_denial(&words[git + 1..], cwd)
+        {
+            return Some(reason);
         }
+    }
+    if api_texts
+        .iter()
+        .any(|text| MERGE_MUTATIONS.iter().any(|m| text.contains(m)) || merges_by_rest(text))
+    {
+        return Some(MERGE);
+    }
+    if api_texts.iter().any(|text| has_word(text, "APPROVE")) {
+        return Some(APPROVE);
     }
     // A heredoc body lands in segments of its own, so a command that posts
-    // is checked as a whole, along with the files it posts.
-    let mut texts = vec![command.to_string()];
-    for file in posting.iter().flat_map(|words| body_files(words)) {
-        match fs::read_to_string(cwd.join(file)) {
-            Ok(text) => texts.push(text),
-            Err(_) => return Some(BODY_UNREAD),
+    // is checked as a whole, along with the files it posts. A file the
+    // command writes first isn't there yet, but its text is in the command.
+    if !posting.is_empty() {
+        let files = posting
+            .iter()
+            .flat_map(|words| body_files(words))
+            .filter_map(|file| fs::read_to_string(resolve(cwd, file)).ok());
+        if mentions_command(command) || files.into_iter().any(|text| mentions_command(&text)) {
+            return Some(POSTS);
         }
-    }
-    if calls_api {
-        if texts.iter().any(|text| {
-            text.contains("mergePullRequest") || text.contains("enablePullRequestAutoMerge")
-        }) {
-            return Some(MERGE);
-        }
-        if texts.iter().any(|text| {
-            (text.contains("addPullRequestReview") || text.contains("submitPullRequestReview"))
-                && text.contains("APPROVE")
-        }) {
-            return Some(APPROVE);
-        }
-    }
-    if !posting.is_empty() && texts.iter().any(|text| mentions_command(text)) {
-        return Some(POSTS);
     }
     None
 }
 
+/// What a `gh api` or HTTP call sends, to check for merges and approvals:
+/// its words and the files it reads, or the whole command when it reads
+/// stdin, as from a heredoc.
+fn api_text(words: &[String], command: &str, cwd: &Path) -> Vec<String> {
+    let mut texts = vec![words.join(" ")];
+    let stdin = words.iter().enumerate().any(|(i, w)| {
+        let next = words.get(i + 1).map(String::as_str);
+        (w == "--input" && next == Some("-")) || w.ends_with("@-")
+    });
+    if stdin {
+        texts.push(command.to_string());
+    }
+    let mut files = body_files(words);
+    files.extend(words.iter().filter_map(|w| w.strip_prefix('@')));
+    texts.extend(
+        files
+            .into_iter()
+            .filter_map(|file| fs::read_to_string(resolve(cwd, file)).ok()),
+    );
+    texts
+}
+
+/// A REST call that merges: `…/pulls/<n>/merge`, a branch merge through
+/// `…/merges`, or a write to `main`'s ref through `…/git/refs/heads/main`.
+fn merges_by_rest(text: &str) -> bool {
+    text.split_whitespace().any(|word| {
+        let word = word.trim_end_matches('/');
+        (word.contains("pulls/") && word.ends_with("/merge"))
+            || word.ends_with("/merges")
+            || word.ends_with("git/refs/heads/main")
+    })
+}
+
 /// Why a `git` command with `args` is denied, if it is.
-fn git_denial(args: &[String]) -> Option<&'static str> {
-    let lower = |a: &String| a.to_ascii_lowercase();
-    if args.iter().any(|a| lower(a).contains("core.hookspath")) {
+fn git_denial(args: &[String], cwd: &Path) -> Option<&'static str> {
+    // Global options come before the subcommand; `-C` and `-c` take a value.
+    let mut config = vec![];
+    let mut at = 0;
+    while let Some(arg) = args.get(at) {
+        match arg.as_str() {
+            "-C" => at += 2,
+            "-c" => {
+                config.extend(args.get(at + 1));
+                at += 2;
+            }
+            a if a.starts_with('-') => at += 1,
+            _ => break,
+        }
+    }
+    let sets_hooks = |a: &String| a.to_ascii_lowercase().starts_with("core.hookspath");
+    let sets_alias = |a: &String| a.to_ascii_lowercase().starts_with("alias.");
+    if config.iter().any(|a| sets_hooks(a)) {
         return Some(HOOKS);
     }
-    if args.iter().any(|a| lower(a).starts_with("alias.")) {
+    if config.iter().any(|a| sets_alias(a)) {
         return Some(ALIAS);
     }
-    if subcommand(args, &["-C", "-c"]).first() != Some(&"push") {
-        return None;
+    let sub = args.get(at)?;
+    let rest = &args[at + 1..];
+    match sub.as_str() {
+        "config" => {
+            let reads = rest.iter().any(|a| {
+                matches!(
+                    a.as_str(),
+                    "get" | "list" | "--get" | "--get-all" | "--get-regexp" | "--list" | "-l"
+                )
+            });
+            if !reads && rest.iter().any(sets_hooks) {
+                return Some(HOOKS);
+            }
+            if !reads && rest.iter().any(sets_alias) {
+                return Some(ALIAS);
+            }
+            None
+        }
+        "rebase" => rest.iter().enumerate().find_map(|(i, a)| {
+            let exec = match a.as_str() {
+                "-x" | "--exec" => rest.get(i + 1).map(String::as_str),
+                _ => a.strip_prefix("--exec="),
+            };
+            exec.and_then(|exec| denial(exec, cwd))
+        }),
+        "push" => {
+            // Git accepts any unambiguous prefix of a long option.
+            if rest
+                .iter()
+                .any(|a| a.len() > 5 && "--no-verify".starts_with(a.as_str()))
+            {
+                return Some(HOOKS);
+            }
+            if rest
+                .iter()
+                .any(|w| targets_main(w) || w == "--all" || w == "--mirror")
+            {
+                return Some(PUSH_MAIN);
+            }
+            if rest.iter().any(|w| w.contains(EXPANDS)) {
+                return Some(PUSH_UNREAD);
+            }
+            None
+        }
+        _ => None,
     }
-    if args.iter().any(|a| a == "--no-verify") {
-        return Some(HOOKS);
-    }
-    if args
-        .iter()
-        .any(|w| targets_main(w) || w == "--all" || w == "--mirror")
-    {
-        return Some(PUSH_MAIN);
-    }
-    if args.iter().any(|w| hides_text(w)) {
-        return Some(PUSH_UNREAD);
-    }
-    None
 }
 
 /// A shell's `-c` script or `eval`'s arguments, checked as a command of
@@ -195,32 +280,51 @@ fn wrapped(words: &[String], command: &str, cwd: &Path) -> Option<&'static str> 
             return denial(&rest.join(" "), cwd);
         }
         if SHELLS.contains(&name) {
+            // The script is the first operand after `-c`, as in
+            // `bash -c -- '…'`.
             let flag = rest
                 .iter()
                 .position(|a| a.starts_with('-') && !a.starts_with("--") && a.contains('c'));
-            if let Some(script) = flag.and_then(|at| rest.get(at + 1)) {
+            let script = flag.and_then(|at| rest[at + 1..].iter().find(|a| !a.starts_with('-')));
+            if let Some(script) = script {
                 return denial(script, cwd);
             }
         }
-        if is_interpreter(name) {
-            for (at, arg) in rest.iter().enumerate() {
-                let inline = matches!(arg.as_str(), "--eval" | "--print" | "--command")
-                    || (arg.starts_with('-')
-                        && !arg.starts_with("--")
-                        && arg.contains(['c', 'e', 'E', 'p', 'r']));
-                let code = if arg == "-" {
-                    // The code comes from stdin, such as a heredoc, so it's
-                    // somewhere in the command.
-                    Some(command)
-                } else if inline {
-                    rest.get(at + 1).map(String::as_str)
-                } else {
-                    None
-                };
-                if code.is_some_and(runs_gh_or_git) {
-                    return Some(INLINE);
-                }
-            }
+        if is_interpreter(name) && inline_code(rest, word, command).is_some_and(runs_gh_or_git) {
+            return Some(INLINE);
+        }
+    }
+    None
+}
+
+/// The code an interpreter runs from its arguments, `rest`: the value of
+/// `-c`, `-e` and the like, or, when it reads stdin (`-` or a heredoc), the
+/// command from the interpreter on. `None` when it runs a script or module.
+fn inline_code<'a>(rest: &'a [String], name: &str, command: &'a str) -> Option<&'a str> {
+    for (at, arg) in rest.iter().enumerate() {
+        if arg == "-" || arg.starts_with("<<") {
+            return Some(
+                command
+                    .find(name)
+                    .map_or(command, |start| &command[start..]),
+            );
+        }
+        if let Some(code) = arg
+            .strip_prefix("--eval=")
+            .or_else(|| arg.strip_prefix("--print="))
+        {
+            return Some(code);
+        }
+        let inline = matches!(arg.as_str(), "--eval" | "--print" | "--command")
+            || (arg.starts_with('-')
+                && !arg.starts_with("--")
+                && arg != "-m"
+                && arg.contains(['c', 'e', 'E', 'p', 'r']));
+        if inline {
+            return rest.get(at + 1).map(String::as_str);
+        }
+        if arg == "-m" || !arg.starts_with('-') {
+            return None;
         }
     }
     None
@@ -247,29 +351,90 @@ fn is_interpreter(name: &str) -> bool {
 /// Whether `code` names `gh` or `git` as a word, as in
 /// `subprocess.run(['gh', 'pr', 'merge'])`.
 fn runs_gh_or_git(code: &str) -> bool {
-    code.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '-' || c == '.'))
-        .any(|token| token == "gh" || token == "git")
+    has_word(code, "gh") || has_word(code, "git")
 }
 
-/// A word that unsets or sets `ORCHESTRAL_WORKER`, as in
-/// `env -u ORCHESTRAL_WORKER`, `unset ORCHESTRAL_WORKER` or
-/// `ORCHESTRAL_WORKER= git push`, or `env -i`, which clears it.
+/// Whether `text` has `word` between characters that can't be part of a
+/// name.
+fn has_word(text: &str, word: &str) -> bool {
+    text.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '-' || c == '.'))
+        .any(|token| token == word)
+}
+
+/// A command that unsets or sets `ORCHESTRAL_WORKER`, as in
+/// `env -u ORCHESTRAL_WORKER`, `unset ORCHESTRAL_WORKER`,
+/// `ORCHESTRAL_WORKER= git push` or `export -n ORCHESTRAL_WORKER`, or
+/// `env -i`, which clears it.
 fn worker_env(words: &[String]) -> Option<&'static str> {
-    let changes = words.iter().any(|w| {
-        !w.contains('$') && (w.ends_with("ORCHESTRAL_WORKER") || w.contains("ORCHESTRAL_WORKER="))
-    });
-    let clears = words.first().is_some_and(|w| is_program(w, "env"))
-        && words
-            .iter()
-            .any(|w| w == "-i" || w == "-" || w == "--ignore-environment");
-    (changes || clears).then_some(WORKER_ENV)
+    const VAR: &str = "ORCHESTRAL_WORKER";
+    // An assignment that leaves it empty, or that the shell fills in.
+    let clears = |w: &str| {
+        w.strip_prefix(VAR)
+            .and_then(|rest| rest.strip_prefix('='))
+            .is_some_and(|value| value.is_empty() || value.contains(EXPANDS))
+    };
+    let at = words
+        .iter()
+        .position(|w| !w.contains('='))
+        .unwrap_or(words.len());
+    let args = words.get(at + 1..).unwrap_or_default();
+    let program = words.get(at).map(|w| w.rsplit('/').next().unwrap_or(w));
+    let assigns = words[..at].iter().any(|w| clears(w))
+        || (matches!(
+            program,
+            Some("export" | "declare" | "typeset" | "local" | "readonly")
+        ) && args.iter().any(|w| clears(w)));
+    let unsets = match program {
+        Some("unset") => args.iter().any(|a| a == VAR),
+        Some("export" | "declare" | "typeset") => {
+            args.iter().any(|a| a == "-n" || a == "+x") && args.iter().any(|a| a == VAR)
+        }
+        Some("env") => {
+            // env's own options, before the command it runs.
+            let mut options = vec![];
+            let mut value = false;
+            for arg in args {
+                if value || arg.starts_with('-') || arg.contains('=') {
+                    value = arg == "-u" || arg == "--unset";
+                    options.push(arg.as_str());
+                } else {
+                    break;
+                }
+            }
+            options.iter().any(|o| {
+                matches!(*o, "-i" | "-" | "--ignore-environment")
+                    || (o.ends_with(VAR) && !o.contains('$'))
+                    || clears(o)
+            })
+        }
+        _ => false,
+    };
+    (assigns || unsets).then_some(WORKER_ENV)
 }
 
-/// Whether `word` is filled in by the shell, from a variable or a command
-/// substitution, so the guard can't read it. A heredoc inside a
-/// substitution is in the command, so it can be read.
-fn hides_text(word: &str) -> bool {
-    (word.contains('$') || word.contains('`')) && !word.contains("<<")
+/// Whether an inline body is filled in by the shell, so the guard can't
+/// read it. A heredoc inside a command substitution, as in
+/// `"$(cat <<'EOF' … EOF)"`, is in the command, so it can be read, unless
+/// its delimiter is unquoted and its text expands something itself.
+fn body_hides_text(body: &str) -> bool {
+    if !body.contains(EXPANDS) {
+        return false;
+    }
+    let Some(heredoc) = body.strip_prefix(&format!("{EXPANDS}$")) else {
+        return true;
+    };
+    let Some(delimiter) = heredoc
+        .trim_start_matches('(')
+        .trim_start()
+        .strip_prefix("cat")
+        .map(str::trim_start)
+        .and_then(|rest| rest.strip_prefix("<<"))
+        .map(|rest| rest.trim_start_matches('-').trim_start())
+    else {
+        return true;
+    };
+    let quoted = delimiter.starts_with(['\'', '"', '\\']);
+    !quoted && heredoc.contains(EXPANDS)
 }
 
 /// The bodies a posting `gh` command gives inline: `--body <b>`, `-b <b>`,
@@ -287,8 +452,16 @@ fn body_values(args: &[String]) -> impl Iterator<Item = &str> {
     })
 }
 
+/// `file` from `cwd`, with a leading `~/` as the home directory.
+fn resolve(cwd: &Path, file: &str) -> std::path::PathBuf {
+    match (file.strip_prefix("~/"), std::env::var_os("HOME")) {
+        (Some(rest), Some(home)) => Path::new(&home).join(rest),
+        _ => cwd.join(file),
+    }
+}
+
 /// The words of `args` that aren't flags, skipping the value after each of
-/// `with_value`, as in `-R owner/app pr merge` or `-C app push`.
+/// `with_value`, as in `-R owner/app pr merge`.
 fn subcommand<'a>(args: &'a [String], with_value: &[&str]) -> Vec<&'a str> {
     let mut names = vec![];
     let mut skip = false;
@@ -305,8 +478,9 @@ fn subcommand<'a>(args: &'a [String], with_value: &[&str]) -> Vec<&'a str> {
 }
 
 /// Splits a command line into the words of each simple command, at `;`,
-/// `&`, `|` and newlines, removing quotes. It's a rough reading of shell
-/// syntax, which is enough to catch accidents.
+/// `&`, `|` and newlines, removing quotes. A `$` or backtick the shell
+/// would expand gets an `EXPANDS` mark before it. It's a rough reading of
+/// shell syntax, which is enough to catch accidents.
 fn segments(command: &str) -> Vec<Vec<String>> {
     let mut segments = vec![];
     let mut words = vec![];
@@ -331,6 +505,10 @@ fn segments(command: &str) -> Vec<Vec<String>> {
                     match c {
                         '"' => break,
                         '\\' => word.extend(chars.next()),
+                        '$' | '`' => {
+                            word.push(EXPANDS);
+                            word.push(c);
+                        }
                         c => word.push(c),
                     }
                 }
@@ -350,6 +528,11 @@ fn segments(command: &str) -> Vec<Vec<String>> {
                 }
             }
             c if c.is_whitespace() => end_word(&mut words, &mut word, &mut in_word),
+            '$' | '`' => {
+                in_word = true;
+                word.push(EXPANDS);
+                word.push(c);
+            }
             c => {
                 in_word = true;
                 word.push(c);
@@ -368,17 +551,6 @@ fn is_program(word: &str, name: &str) -> bool {
     word == name || word.ends_with(&format!("/{name}"))
 }
 
-/// `gh api …/pulls/<n>/merge`.
-fn is_api_merge(args: &[String]) -> bool {
-    subcommand(args, &["-R", "--repo"]).first() == Some(&"api")
-        && args.iter().any(|a| is_merge_url(a))
-}
-
-/// A REST path or URL that merges a PR, `…/pulls/<n>/merge`.
-fn is_merge_url(word: &str) -> bool {
-    word.contains("pulls/") && word.trim_end_matches('/').ends_with("/merge")
-}
-
 /// A program that makes HTTP requests, such as `curl`.
 fn is_http_client(word: &str) -> bool {
     ["curl", "wget", "http", "https", "xh"]
@@ -394,21 +566,26 @@ fn targets_main(word: &str) -> bool {
     destination == "main" || destination == MAIN
 }
 
-/// Files a `gh` command posts as a body: `--body-file <f>`, `-F <f>`, and
-/// `-F body=@<f>`, `--field body=@<f>` or `--input <f>` for `gh api`.
+/// Files a `gh` command posts or sends: `--body-file <f>`, `-F <f>`,
+/// `--input <f>`, and a field read from a file, `-F <name>=@<f>`.
 fn body_files(words: &[String]) -> Vec<&str> {
     let mut files = vec![];
     for (i, word) in words.iter().enumerate() {
         let next = words.get(i + 1).map(String::as_str);
         let value = match word.as_str() {
             "--body-file" | "-F" | "--field" | "--input" => next,
-            _ => word.strip_prefix("--body-file="),
+            _ => word
+                .strip_prefix("--body-file=")
+                .or_else(|| word.strip_prefix("--input=")),
         };
-        if let Some(value) = value {
-            let file = value.strip_prefix("body=@").unwrap_or(value);
-            if file != "-" && !file.contains('=') {
-                files.push(file);
-            }
+        let Some(value) = value else { continue };
+        let file = match value.split_once("=@") {
+            Some((_, file)) => file,
+            None if value.contains('=') => continue,
+            None => value,
+        };
+        if file != "-" {
+            files.push(file);
         }
     }
     files
@@ -620,7 +797,18 @@ mod tests {
         assert!(denied(
             "gh api repos/o/a/issues/12/comments -f body=\"$(cat body.md)\""
         ));
-        assert!(denied("gh pr comment 12 --body-file missing.md"));
+        assert!(denied("gh pr comment 12 --body-file \"$F\""));
+        assert!(denied(
+            "gh pr comment 12 --body \"$(cat <<EOF\n$(cat body.md)\nEOF\n)\""
+        ));
+        assert!(!denied("gh pr comment 12 --body 'Fixed `foo()`; costs $5'"));
+        assert!(!denied("gh pr comment 12 --body \"Costs \\$5\""));
+        assert!(!denied(
+            "printf 'Done.\\n' > b.md && gh pr comment 12 --body-file b.md"
+        ));
+        assert!(denied(
+            "printf '/approve\\n' > b.md && gh pr comment 12 --body-file b.md"
+        ));
         assert!(!denied("gh pr comment 12 --body 'All checks pass.'"));
         assert!(!denied(
             "gh pr comment 12 --body \"$(cat <<'EOF'\nAll checks pass.\nEOF\n)\""
@@ -637,6 +825,12 @@ mod tests {
         )
         .unwrap();
         std::fs::write(dir.path().join("note.json"), r#"{"body": "Done."}"#).unwrap();
+        std::fs::write(dir.path().join("review.json"), r#"{"event": "APPROVE"}"#).unwrap();
+        std::fs::write(
+            dir.path().join("merge.graphql"),
+            "mutation { mergePullRequest(input: {pullRequestId: \"X\"}) { clientMutationId } }",
+        )
+        .unwrap();
         let denied = |command: &str| denial(command, dir.path()).is_some();
 
         assert!(denied(
@@ -648,10 +842,73 @@ mod tests {
         ));
     }
 
+    #[test]
+    fn closes_review_gaps() {
+        assert!(denied("bash -c -- 'gh pr merge 12'"));
+        assert!(denied("bash -c -x 'gh pr merge 12'"));
+        assert!(denied(
+            "python3 <<'PY'\nimport os\nos.system('gh pr merge 12')\nPY"
+        ));
+        assert!(denied(
+            "node <<'JS'\nrequire('child_process').execSync('gh pr merge 12')\nJS"
+        ));
+        assert!(denied(
+            "node --eval='require(\"child_process\").execSync(\"gh pr merge 12\")'"
+        ));
+        assert!(denied(
+            "gh api -X POST repos/o/a/merges -f base=main -f head=issue-12"
+        ));
+        assert!(denied(
+            "gh api -X PATCH repos/o/a/git/refs/heads/main -f sha=abc"
+        ));
+        assert!(denied(
+            "gh api graphql -f query='mutation { mergeBranch(input: {}) { clientMutationId } }'"
+        ));
+        assert!(denied(
+            "gh api graphql -f query='mutation { enqueuePullRequest(input: {}) { clientMutationId } }'"
+        ));
+        assert!(denied("git rebase -x 'gh pr merge 12' HEAD~1"));
+        assert!(denied("git rebase --exec='git push origin main' HEAD~1"));
+        assert!(denied("git push --no-verif origin issue-12"));
+        assert!(denied("git push origin \"$(cat <<EOF\nmain\nEOF\n)\""));
+        assert!(denied("export -n ORCHESTRAL_WORKER"));
+        assert!(denied("ORCHESTRAL_WORKER=$EMPTY git push origin issue-12"));
+        assert!(denied("env ORCHESTRAL_WORKER= git push origin issue-12"));
+    }
+
+    #[test]
+    fn allows_ordinary_commands_that_look_close() {
+        assert!(!denied("grep -rn ORCHESTRAL_WORKER src"));
+        assert!(!denied("printenv ORCHESTRAL_WORKER"));
+        assert!(!denied("rg 'ORCHESTRAL_WORKER=' docs"));
+        assert!(!denied(
+            "ORCHESTRAL_WORKER=1 orchestral hook pre-push < refs.txt"
+        ));
+        assert!(!denied(
+            "git log --oneline | python3 - <<'EOF'\nimport sys\nprint(1)\nEOF"
+        ));
+        assert!(!denied(
+            "python3 -m pip install -e git+https://example.com/x.git"
+        ));
+        assert!(!denied("env FOO=1 node x.js -"));
+        assert!(!denied(
+            "gh api repos/o/a/issues/12/comments -f body=ok && rg mergePullRequest src"
+        ));
+        assert!(!denied("git config --get alias.ship"));
+        assert!(!denied("git grep core.hooksPath"));
+        assert!(!denied("git commit -m 'Document core.hooksPath'"));
+        assert!(!denied("git -C \"$WT\" push origin issue-12"));
+        assert!(!denied("git push origin HEAD:refs/heads/issue-12"));
+        assert!(!denied("gh pr edit 12 --body-file body.md"));
+    }
+
     /// What the guard still can't catch. It reads command text, so anything
     /// that hides the command from that text gets through: a script file, a
-    /// body piped in on stdin, git config from the environment, a token from
-    /// the environment, or a gh extension. These pass, and the tests say so,
+    /// script piped into a shell or interpreter, a body piped in on stdin or
+    /// copied into place by the same command, git config from the
+    /// environment, a token from the environment, a URL built from
+    /// variables, a gh extension, an attached `-c'…'`, or a GitHub API write
+    /// it doesn't know, such as the contents API committing to `main`. These pass, and the tests say so,
     /// so the gap stays visible. Server-side branch protection is what stops
     /// a determined session.
     #[test]
