@@ -89,8 +89,8 @@ pub fn cleanup(cwd: &Path, name: &str, force: bool) -> Result<CleanedUp, Failure
     // A worktree whose directory is gone would hold its branch.
     git(&main, &["worktree", "prune"])?;
     // `gh pr merge --delete-branch` can remove the worktree but leave its
-    // directory, holding ignored files. Git no longer knows it, so it's
-    // checked and removed as a plain directory.
+    // directory, holding ignored files. Git no longer knows it, so it has
+    // nothing to check for unsaved work and is removed as a plain directory.
     let registered = is_worktree(&main, &worker.worktree)?;
     let branch = format!("refs/heads/{}", worker.branch);
     let has_branch = git(&main, &["rev-parse", "--verify", "--quiet", &branch]).is_ok();
