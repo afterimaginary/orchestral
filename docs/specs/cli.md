@@ -403,7 +403,7 @@ Removes a finished worker: its session, worktree and local branch, and its entry
 
 It refuses, exiting `2`, while the worker's PR is open and not blocked by reviews, before touching anything. Otherwise it stops the session as `stop` does, so nothing lands after the check, and refuses when the worktree has uncommitted changes, when the branch has commits its PR's head doesn't contain (fetching `pull/<n>/head` when that head isn't local), or when it has commits and no PR. A refusal leaves the worker stopped, with its worktree and branch. `--force` skips these checks and discards that work. Like `stop`, it refuses anything but a background session.
 
-Then it runs `git worktree remove`, after `git worktree prune` so a deleted worktree directory doesn't hold the branch, deletes the local branch, then runs `claude rm <job id>`, retrying for 15 seconds while the stopped session still holds its lock. It never runs `git clean`. A session `claude agents` no longer lists is skipped. It records a `<name> cleaned up` event.
+Then it runs `git worktree remove`, after `git worktree prune` so a deleted worktree directory doesn't hold the branch. A worktree git no longer lists, such as one `gh pr merge --delete-branch` removed while ignored build output kept its directory, counts as already removed: its directory is deleted, and the uncommitted-changes check skips it. It deletes the local branch, then runs `claude rm <job id>`, retrying for 15 seconds while the stopped session still holds its lock. It never runs `git clean`. A session `claude agents` no longer lists is skipped. It records a `<name> cleaned up` event.
 
 ```text
 Removed issue-12 and its session, worktree, branch.
