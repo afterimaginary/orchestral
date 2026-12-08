@@ -14,8 +14,6 @@ Running several Claude Code sessions at once makes you the dispatcher. You split
 
 Orchestral does the bookkeeping. One session plans and dispatches, a small binary enforces the limits you set and keeps the fleet moving while you're away, and every question, design choice and merge that's yours to make comes to you in one place, with reminders until you answer. It has taken a project from a brief to a public release: [cc-notify-tts](https://github.com/afterimaginary/cc-notify-tts) was planned and built by an Orchestral fleet.
 
-Orchestral is also built partly by its own fleet. Many of the issues and PRs here were written by its workers and reviewed by fresh subagents, and the `untriaged` issues are follow-ups a worker found along the way, waiting for the owner to accept or close them.
-
 **Status:** early. Every part runs end to end, from planning through review to merge. Long unattended runs, such as a fleet idling for days, are still being tested ([#2](https://github.com/afterimaginary/orchestral/issues/2), [#44](https://github.com/afterimaginary/orchestral/issues/44)), so stay within reach on a first run.
 
 ## Quick start
@@ -45,13 +43,15 @@ Nothing is filed until you approve the plan. The first session after an install 
 
 ## How it works
 
+![The flow: you write a brief; the plan of milestones and issues waits for your approval; one worker per issue builds a PR in its own worktree; a fresh agent reviews it; the supervisor merges it once checks pass, after your /approve. The binary enforces the worker cap, plan usage limit and token budget throughout.](docs/flow.svg)
+
 You talk to one Claude Code session, the **orchestrator**. It turns a brief into milestones and GitHub issues, starts a **worker** session for each issue it can work on, and passes messages between you and the workers. Each worker works in its own git worktree (with the ignored files your `.worktreeinclude` lists, such as `.env`), opens a PR, has it reviewed by a fresh subagent, and marks it ready. A background **supervisor** process watches the workers and GitHub, wakes the orchestrator when something happens, and merges PRs once they've been approved and every check passes.
 
 Claude decides and the binary enforces: the `orchestral` binary refuses anything that breaks your policy, such as going past the worker cap, the plan's usage limit or the fleet's token budget, and workers are blocked from merging, approving or pushing to `main`. That guard catches mistakes, not a determined session, so turn on branch protection too (see [`SECURITY.md`](SECURITY.md)).
 
 ## Requirements
 
-- macOS or Linux, with Claude Code logged in (`claude auth status`). Orchestral is tested on Claude Code 2.1.327, and `doctor` warns on older versions or a different minor release.
+- macOS or Linux, with Claude Code logged in (`claude auth status`). Orchestral is tested on Claude Code 2.1.327, the last version `make e2e` passed on, and `doctor` warns on older versions or a different minor release.
 - The GitHub CLI, logged in (`gh auth status`), and a project on GitHub whose default branch is `main` ([#178](https://github.com/afterimaginary/orchestral/issues/178) tracks other names)
 - Rust 1.89 or later, to build the binary when the plugin is installed
 - Optional, for PR previews you can open from other devices: `portless` and Tailscale
@@ -165,7 +165,7 @@ git config core.hooksPath .githooks
 | `make e2e`     | Real runs against the installed, logged-in `claude`. Never part of `verify` or CI.         |
 | `make sandbox` | A real worker on an issue in the sandbox repository.                                       |
 
-Integration tests run offline: `tests/common/mod.rs` puts stub `claude`, `gh`, `portless` and `tailscale` scripts on `PATH`, which record their calls and reply with canned output. Output captured from Claude Code is kept under `tests/fixtures/claude/<version>/`.
+Integration tests run offline: `tests/common/mod.rs` puts stub `claude`, `gh`, `portless` and `tailscale` scripts on `PATH`, which record their calls and reply with canned output. Output captured from Claude Code is kept under `tests/fixtures/claude/<version>/`, named for the version it was captured from (2.1.314). `make e2e` rereads each format on the installed version, which is how the tested version moves forward.
 
 Stubs can't catch a change in Claude Code itself, so `tests/e2e.rs` holds real runs, ignored by `cargo test`:
 
@@ -173,6 +173,22 @@ Stubs can't catch a change in Claude Code itself, so `tests/e2e.rs` holds real r
 - **`make sandbox`** uses a clone of a throwaway GitHub repository you own, at `$ORCHESTRAL_SANDBOX` (default `~/src/orchestral-sandbox`). It refuses with local changes or live workers, files an issue, spawns a worker that opens a PR, checks `status` shows it, then closes the PR and issue and removes the worker. It grows as the fleet gains steps such as review and merge.
 
 Both clear the caller's Claude Code session variables, so they run as if from a plain terminal.
+
+## How this was built
+
+Orchestral was built the way it asks you to work: the owner decides, agents build, and fresh agents review the work against its issue.
+
+- **The owner** wrote and approved the brief and the plan, made the design decisions, read the review findings and decision records, read the risky code (the worker guard, and anything that touches git or merging), stepped in on anything hard to undo, and decided every merge.
+- **Agents** turned the brief into 4 milestones and 54 issues, wrote most of the code, tests and docs, one PR per change, and reviewed the PRs in a fresh context. Some of that work ran through Orchestral's own fleet.
+
+What the records show, as of December 2026:
+
+- 93 PRs merged, the first on 2 November 2026, and three releases.
+- 82 of those PRs carry a written review with a verdict. In 30, the first review asked for changes before merge. On [#180](https://github.com/afterimaginary/orchestral/pull/180), for example, it found that the worker guard change blocked ordinary comments containing backticks or `$`, and five gaps in what the guard was meant to block.
+- 14 [decision records](docs/decisions/), the first written from tests run before the core was built.
+- 17 bugs in merged code, each filed as an issue labelled `bug` and fixed.
+
+Workers and review agents act through the owner's GitHub login, so issues, PRs and review comments under that account were written by agents unless they say otherwise. Reviews carry a **Verdict** line.
 
 ## Documentation
 
