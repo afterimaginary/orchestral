@@ -176,8 +176,8 @@ impl Events {
     }
 }
 
-/// The cursor, unless it's at or past the next `seq`: then it outlived a
-/// reset state, and would hide the new events.
+/// The cursor, unless it's at or past the next `seq`: then it outlived an
+/// event log that was removed, and would hide the new events.
 fn valid_cursor(store: &Store, next_seq: u64) -> Option<u64> {
     read_cursor(store).filter(|&cursor| cursor < next_seq)
 }

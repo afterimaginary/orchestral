@@ -204,7 +204,28 @@ fn a_torn_line_waits_for_its_newline() {
 }
 
 #[test]
-fn a_cursor_from_before_a_state_reset_is_ignored() {
+fn a_state_set_aside_replays_nothing() {
+    let repo = Repo::new();
+    repo.claim(ME);
+    repo.record("one");
+    repo.record("two");
+    let first = Watch::start(&repo.main, ME);
+    assert_eq!(first.line(QUIET).as_deref(), Some("one"));
+    assert_eq!(first.line(QUIET).as_deref(), Some("two"));
+    repo.wait_for_cursor("2\n");
+    drop(first);
+    // As after an upgrade to another schema: the log and cursor stay.
+    let dir = repo.store().dir().to_owned();
+    fs::rename(dir.join("state.json"), dir.join("state.old.json")).unwrap();
+    repo.claim(ME);
+    repo.record("three");
+    let watch = Watch::start(&repo.main, ME);
+    assert_eq!(watch.line(QUIET).as_deref(), Some("three"));
+    assert_eq!(watch.line(QUIET), None);
+}
+
+#[test]
+fn a_cursor_past_the_log_is_ignored() {
     let repo = Repo::new();
     repo.claim(ME);
     repo.record("one");
