@@ -68,6 +68,8 @@ pub struct Initialized {
     /// Whether git tracks the hook, as with a `core.hooksPath` in the
     /// repository.
     pub hook_tracked: bool,
+    /// Checks that passed with a warning, such as `mcp`.
+    pub warnings: Vec<Check>,
 }
 
 #[derive(Debug, Serialize)]
@@ -106,6 +108,9 @@ impl fmt::Display for Initialized {
                 "\nThat file is tracked, and the block names this machine's orchestral, so don't commit the block."
             )?;
         }
+        for check in &self.warnings {
+            write!(f, "\nwarn {}: {}", check.name, check.detail)?;
+        }
         Ok(())
     }
 }
@@ -119,6 +124,7 @@ pub fn doctor(cwd: &Path) -> Report {
             checks.push(trust(&main));
             checks.push(policy(cwd));
             checks.push(hook(&main));
+            checks.push(mcp(&main));
         }
         Err(
             Failure::Error(message)
@@ -168,10 +174,15 @@ pub fn init(cwd: &Path) -> Result<Initialized, Failure> {
         .current_dir(&main)
         .output()
         .is_ok_and(|output| output.status.success());
+    let warnings = [mcp(&main)]
+        .into_iter()
+        .filter(|check| check.status == Status::Warn)
+        .collect();
     Ok(Initialized {
         policy,
         hook,
         hook_tracked,
+        warnings,
     })
 }
 
@@ -431,6 +442,104 @@ fn trust(main: &Path) -> Check {
             ),
         )
     }
+}
+
+/// Claude Code stops a session on an approval dialog for each `.mcp.json`
+/// server it isn't told to approve or reject, and a background worker can't
+/// answer it. A worker's worktree only has the settings it gets from the
+/// user, from git, and from `.worktreeinclude`, so an approval given in the
+/// main checkout alone doesn't reach it.
+fn mcp(main: &Path) -> Check {
+    let config = match fs::read_to_string(main.join(".mcp.json")) {
+        Ok(text) => match serde_json::from_str::<Value>(&text) {
+            Ok(config) => config,
+            Err(err) => return warn("mcp", format!("can't read .mcp.json: {err}")),
+        },
+        Err(_) => return ok("mcp", "no .mcp.json".into()),
+    };
+    let servers: Vec<String> = config["mcpServers"]
+        .as_object()
+        .map(|servers| servers.keys().cloned().collect())
+        .unwrap_or_default();
+    // A worktree starts at `origin/main`, so project settings count as
+    // pushed there, not as they are on disk.
+    let mut settings: Vec<Value> = [".claude/settings.json", LOCAL_SETTINGS]
+        .iter()
+        .filter_map(|path| git(main, &["show", &format!("origin/main:{path}")]).ok())
+        .filter_map(|text| serde_json::from_str(&text).ok())
+        .collect();
+    settings.extend(read_json(&user_settings()));
+    if copied_into_worktrees(main, LOCAL_SETTINGS) {
+        settings.extend(read_json(&main.join(LOCAL_SETTINGS)));
+    }
+    let lists = |key: &str, server: &str| {
+        settings.iter().any(|settings| {
+            settings[key]
+                .as_array()
+                .is_some_and(|names| names.iter().any(|name| name == server))
+        })
+    };
+    let all = settings
+        .iter()
+        .any(|settings| settings["enableAllProjectMcpServers"] == true);
+    let pending: Vec<&str> = servers
+        .iter()
+        .filter(|server| {
+            !all && !lists("enabledMcpjsonServers", server)
+                && !lists("disabledMcpjsonServers", server)
+        })
+        .map(String::as_str)
+        .collect();
+    if pending.is_empty() {
+        return ok(
+            "mcp",
+            format!(
+                "every .mcp.json server ({}) approved or rejected",
+                servers.len()
+            ),
+        );
+    }
+    warn(
+        "mcp",
+        format!(
+            "workers would stop on Claude Code's approval dialog for {}; list them under `enabledMcpjsonServers` or `disabledMcpjsonServers` in .claude/settings.json, and push it",
+            pending.join(", ")
+        ),
+    )
+}
+
+const LOCAL_SETTINGS: &str = ".claude/settings.local.json";
+
+/// Claude Code's user settings file.
+fn user_settings() -> PathBuf {
+    match std::env::var_os("CLAUDE_CONFIG_DIR") {
+        Some(dir) => PathBuf::from(dir).join("settings.json"),
+        None => PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
+            .join(".claude/settings.json"),
+    }
+}
+
+/// Whether `spawn` copies `path` into new worktrees: `.worktreeinclude`
+/// names it and git ignores it.
+fn copied_into_worktrees(main: &Path, path: &str) -> bool {
+    main.join(".worktreeinclude").is_file()
+        && git(
+            main,
+            &[
+                "ls-files",
+                "--others",
+                "--ignored",
+                "--exclude-from=.worktreeinclude",
+                "--",
+                path,
+            ],
+        )
+        .is_ok_and(|listed| !listed.trim().is_empty())
+        && git(main, &["check-ignore", "-q", path]).is_ok()
+}
+
+fn read_json(path: &Path) -> Option<Value> {
+    serde_json::from_str(&fs::read_to_string(path).ok()?).ok()
 }
 
 fn policy(cwd: &Path) -> Check {
