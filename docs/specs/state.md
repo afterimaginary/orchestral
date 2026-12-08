@@ -20,7 +20,7 @@ State lives in `orchestral/` inside the repository's git common directory, which
 
 ## `state.json`
 
-A JSON object with a `schema` version, currently `15`. A file with any other version is an error, so an older or newer binary never misreads it. A missing file reads as the default state.
+A JSON object with a `schema` version, currently `15`. A file with any other version is an error, so an older or newer binary never misreads it. A missing file reads as the default state, except that `next_seq` follows the highest `seq` in `events.jsonl`, so a state set aside (as after an upgrade to another schema) never reuses a seq and `watch`'s cursor stays valid.
 
 | Field | Meaning |
 | --- | --- |

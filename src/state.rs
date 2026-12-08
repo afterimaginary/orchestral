@@ -294,12 +294,20 @@ impl Store {
         &self.dir
     }
 
-    /// Reads the current state, or the default when none was written yet.
+    /// Reads the current state, or the default when none was written yet,
+    /// numbering events after any already in the log.
     pub fn read(&self) -> Result<State, Failure> {
         let path = self.dir.join("state.json");
         let text = match fs::read_to_string(&path) {
             Ok(text) => text,
-            Err(err) if err.kind() == ErrorKind::NotFound => return Ok(State::default()),
+            Err(err) if err.kind() == ErrorKind::NotFound => {
+                // A state set aside, as after an upgrade, mustn't reuse the
+                // log's seqs: `watch`'s cursor would look stale and replay it.
+                return Ok(State {
+                    next_seq: self.last_seq()? + 1,
+                    ..State::default()
+                });
+            }
             Err(err) => return Err(io_error(&path, err)),
         };
         let invalid = |err: serde_json::Error| {
@@ -316,6 +324,23 @@ impl Store {
             )));
         }
         serde_json::from_value(value).map_err(invalid)
+    }
+
+    /// The highest `seq` in `events.jsonl`, or 0 when it has none. A line
+    /// that doesn't parse, such as one torn by a crash, is skipped.
+    fn last_seq(&self) -> Result<u64, Failure> {
+        let path = self.dir.join("events.jsonl");
+        let text = match fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(err) if err.kind() == ErrorKind::NotFound => return Ok(0),
+            Err(err) => return Err(io_error(&path, err)),
+        };
+        Ok(text
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Event>(line).ok())
+            .map(|event| event.seq)
+            .max()
+            .unwrap_or(0))
     }
 
     /// Changes the state under the lock, and writes it back atomically.

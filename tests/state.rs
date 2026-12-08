@@ -88,6 +88,27 @@ fn a_new_store_reads_as_the_default_state() {
 }
 
 #[test]
+fn a_recreated_state_numbers_events_after_the_log() {
+    let dir = TempDir::new().unwrap();
+    let store = Store::at(dir.path().join("orchestral"));
+    for text in ["one", "two", "three"] {
+        store.record("test", text).unwrap();
+    }
+    // The state set aside, as after an upgrade to another schema.
+    fs::rename(
+        store.dir().join("state.json"),
+        store.dir().join("state.old.json"),
+    )
+    .unwrap();
+
+    let event = store.record("test", "four").unwrap();
+
+    assert_eq!(event.seq, 4);
+    let seqs: Vec<u64> = events(&store).iter().map(|event| event.seq).collect();
+    assert_eq!(seqs, [1, 2, 3, 4]);
+}
+
+#[test]
 fn an_update_is_written_and_leaves_no_temp_file() {
     let dir = TempDir::new().unwrap();
     let store = Store::at(dir.path().to_owned());
