@@ -6,6 +6,7 @@
 //! commits unmerged.
 
 use std::fmt;
+use std::fs;
 use std::path::Path;
 use std::process::Command;
 use std::thread;
@@ -87,14 +88,18 @@ pub fn cleanup(cwd: &Path, name: &str, force: bool) -> Result<CleanedUp, Failure
     }
     // A worktree whose directory is gone would hold its branch.
     git(&main, &["worktree", "prune"])?;
+    // `gh pr merge --delete-branch` can remove the worktree but leave its
+    // directory, holding ignored files. Git no longer knows it, so it's
+    // checked and removed as a plain directory.
+    let registered = is_worktree(&main, &worker.worktree)?;
     let branch = format!("refs/heads/{}", worker.branch);
     let has_branch = git(&main, &["rev-parse", "--verify", "--quiet", &branch]).is_ok();
     if !force {
-        check_saved(&main, name, &worker, has_branch, pr.as_ref())?;
+        check_saved(&main, name, &worker, registered, has_branch, pr.as_ref())?;
     }
 
     let mut removed = Vec::new();
-    if worker.worktree.exists() {
+    if registered {
         let path = worker.worktree.display().to_string();
         let mut args = vec!["worktree", "remove"];
         if force {
@@ -102,6 +107,11 @@ pub fn cleanup(cwd: &Path, name: &str, force: bool) -> Result<CleanedUp, Failure
         }
         args.push(&path);
         git(&main, &args)?;
+        removed.push("worktree");
+    } else if worker.worktree.exists() {
+        fs::remove_dir_all(&worker.worktree).map_err(|err| {
+            Failure::Error(format!("can't remove {}: {err}", worker.worktree.display()))
+        })?;
         removed.push("worktree");
     }
     if has_branch {
@@ -194,6 +204,7 @@ fn check_saved(
     main: &Path,
     name: &str,
     worker: &Worker,
+    registered: bool,
     has_branch: bool,
     pr: Option<&Pr>,
 ) -> Result<(), Failure> {
@@ -201,7 +212,8 @@ fn check_saved(
         reason: format!("{name}'s worktree has {what}"),
         fix: format!("run `orchestral cleanup {name} --force` to discard it"),
     };
-    if worker.worktree.exists()
+    // Outside a worktree, git would report on the repository around it.
+    if registered
         && !git(&worker.worktree, &["status", "--porcelain"])?
             .trim()
             .is_empty()
@@ -234,6 +246,21 @@ fn check_saved(
         }
     }
     Ok(())
+}
+
+/// Whether git lists `path` as one of the repository's worktrees.
+fn is_worktree(main: &Path, path: &Path) -> Result<bool, Failure> {
+    let Ok(path) = path.canonicalize() else {
+        return Ok(false);
+    };
+    Ok(git(main, &["worktree", "list", "--porcelain"])?
+        .lines()
+        .filter_map(|line| line.strip_prefix("worktree "))
+        .any(|listed| {
+            Path::new(listed)
+                .canonicalize()
+                .is_ok_and(|listed| listed == path)
+        }))
 }
 
 /// Whether `commit` is in `of`'s history. Any failure but a plain "no" is

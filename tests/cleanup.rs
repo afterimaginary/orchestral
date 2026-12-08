@@ -311,6 +311,32 @@ fn a_missing_worktree_directory_still_has_its_branch_checked() {
 }
 
 #[test]
+fn a_worktree_git_already_removed_leaves_only_its_directory() {
+    let repo = Repo::new();
+    repo.lists("background");
+    repo.pr("MERGED");
+    // `gh pr merge --delete-branch` removes the worktree and branch, and
+    // ignored build output can leave the directory behind.
+    git(
+        &repo.main,
+        &["worktree", "remove", repo.worktree.to_str().unwrap()],
+    );
+    git(&repo.main, &["branch", "-D", "issue-12"]);
+    fs::create_dir_all(repo.worktree.join("build/Logs")).unwrap();
+    fs::write(repo.worktree.join("build/Logs/test.log"), "log\n").unwrap();
+    // Untracked in the main checkout, which the leftover directory would
+    // otherwise report as its own.
+    fs::write(repo.main.join("scratch.txt"), "scratch\n").unwrap();
+
+    let output = repo.run(&["cleanup", "issue-12"]);
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert!(!repo.worktree.exists());
+    assert!(!repo.has_worker());
+    assert!(repo.main.join("scratch.txt").exists());
+}
+
+#[test]
 fn a_pr_head_the_worker_never_fetched_is_fetched() {
     let repo = Repo::new();
     repo.lists("background");
