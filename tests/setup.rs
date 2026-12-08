@@ -205,12 +205,41 @@ fn doctor_warns_about_mcp_servers_a_worker_would_be_asked_to_approve() {
     assert_eq!(mcp(&repo), "ok");
     fs::remove_file(repo.main.join(".worktreeinclude")).unwrap();
 
-    // Tracked settings reach every worktree; a rejection decides a server too.
+    // Project settings reach a worktree only once pushed to `origin/main`; a
+    // rejection decides a server too.
     put(
         ".claude/settings.json",
         r#"{"enabledMcpjsonServers": ["docs"], "disabledMcpjsonServers": ["db"]}"#,
     );
+    assert_eq!(mcp(&repo), "warn");
+    git(&repo.main, &["add", ".claude/settings.json"]);
+    git(&repo.main, &["commit", "-q", "-m", "settings"]);
+    assert_eq!(mcp(&repo), "warn");
+    git(&repo.main, &["push", "-q", "origin", "main"]);
     assert_eq!(mcp(&repo), "ok");
+
+    put(".mcp.json", "{");
+    assert!(
+        String::from_utf8_lossy(&repo.run(&["doctor"]).stdout).contains("can't read .mcp.json")
+    );
+    assert_eq!(mcp(&repo), "warn");
+}
+
+#[test]
+fn init_warns_about_mcp_servers_a_worker_would_be_asked_to_approve() {
+    let repo = Repo::new();
+    repo.write_policy();
+    fs::write(
+        repo.main.join(".mcp.json"),
+        r#"{"mcpServers": {"docs": {}}}"#,
+    )
+    .unwrap();
+
+    let output = repo.run(&["init"]);
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("warn mcp: workers would stop"), "{stdout}");
 }
 
 #[test]

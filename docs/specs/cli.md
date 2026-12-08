@@ -500,7 +500,7 @@ Checks what a run needs and prints one line per check, as `ok`, `warn` or `FAIL`
 | `trust` | Fails when Claude Code doesn't trust the main checkout. |
 | `policy` | Fails when the policy can't be read, and names the files it read when it can. Warns when the repository still tracks `.orchestral/policy.md`, which isn't read. |
 | `hook` | Warns when the pre-push hook isn't installed, is out of date, or has no binary left to call; `orchestral init` fixes each. |
-| `mcp` | Warns when the main checkout's `.mcp.json` names a server that a worker's worktree would neither approve nor reject, since each worker would then stop on Claude Code's approval dialog. It counts `enableAllProjectMcpServers`, `enabledMcpjsonServers` and `disabledMcpjsonServers` in the user settings, the tracked `.claude/settings.json`, and `.claude/settings.local.json` only when `.worktreeinclude` copies it into worktrees. |
+| `mcp` | Warns when the main checkout's `.mcp.json` names a server that a worker's worktree would neither approve nor reject, since each worker would then stop on Claude Code's approval dialog. It counts `enableAllProjectMcpServers`, `enabledMcpjsonServers` and `disabledMcpjsonServers` in the user settings, in `.claude/settings.json` and `.claude/settings.local.json` as they are on `origin/main`, where a worktree starts, and in the main checkout's `.claude/settings.local.json` only when `.worktreeinclude` copies it into worktrees. Also warns when `.mcp.json` isn't valid JSON. `init` prints the same warning. |
 | `portless` | Warns when it's missing, since previews can run without it. |
 | `tailscale` | Warns when it's missing or not running, since previews can run without it. |
 
