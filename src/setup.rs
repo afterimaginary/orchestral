@@ -119,6 +119,7 @@ pub fn doctor(cwd: &Path) -> Report {
             checks.push(trust(&main));
             checks.push(policy(cwd));
             checks.push(hook(&main));
+            checks.push(mcp(&main));
         }
         Err(
             Failure::Error(message)
@@ -431,6 +432,91 @@ fn trust(main: &Path) -> Check {
             ),
         )
     }
+}
+
+/// Claude Code stops a session on an approval dialog for each `.mcp.json`
+/// server it isn't told to approve or reject, and a background worker can't
+/// answer it. A worker's worktree only has the settings it gets from the
+/// user, from git, and from `.worktreeinclude`, so an approval given in the
+/// main checkout alone doesn't reach it.
+fn mcp(main: &Path) -> Check {
+    let Some(config) = read_json(&main.join(".mcp.json")) else {
+        return ok("mcp", "no .mcp.json".into());
+    };
+    let servers: Vec<String> = config["mcpServers"]
+        .as_object()
+        .map(|servers| servers.keys().cloned().collect())
+        .unwrap_or_default();
+    let mut settings = vec![user_settings(), main.join(".claude/settings.json")];
+    if worktrees_get(main, LOCAL_SETTINGS) {
+        settings.push(main.join(LOCAL_SETTINGS));
+    }
+    let settings: Vec<Value> = settings.iter().filter_map(|path| read_json(path)).collect();
+    let lists = |key: &str, server: &str| {
+        settings.iter().any(|settings| {
+            settings[key]
+                .as_array()
+                .is_some_and(|names| names.iter().any(|name| name == server))
+        })
+    };
+    let all = settings
+        .iter()
+        .any(|settings| settings["enableAllProjectMcpServers"] == true);
+    let pending: Vec<&str> = servers
+        .iter()
+        .filter(|server| {
+            !all && !lists("enabledMcpjsonServers", server)
+                && !lists("disabledMcpjsonServers", server)
+        })
+        .map(String::as_str)
+        .collect();
+    if pending.is_empty() {
+        return ok(
+            "mcp",
+            format!("{} .mcp.json servers decided", servers.len()),
+        );
+    }
+    warn(
+        "mcp",
+        format!(
+            "workers would stop on Claude Code's approval dialog for {}; list them under `enabledMcpjsonServers` or `disabledMcpjsonServers` in .claude/settings.json",
+            pending.join(", ")
+        ),
+    )
+}
+
+const LOCAL_SETTINGS: &str = ".claude/settings.local.json";
+
+/// Claude Code's user settings file.
+fn user_settings() -> PathBuf {
+    match std::env::var_os("CLAUDE_CONFIG_DIR") {
+        Some(dir) => PathBuf::from(dir).join("settings.json"),
+        None => PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
+            .join(".claude/settings.json"),
+    }
+}
+
+/// Whether `spawn` copies `path` into new worktrees: `.worktreeinclude`
+/// names it and git ignores it.
+fn worktrees_get(main: &Path, path: &str) -> bool {
+    main.join(".worktreeinclude").is_file()
+        && git(
+            main,
+            &[
+                "ls-files",
+                "--others",
+                "--ignored",
+                "--exclude-from=.worktreeinclude",
+                "--",
+                path,
+            ],
+        )
+        .is_ok_and(|listed| !listed.trim().is_empty())
+        && git(main, &["check-ignore", "-q", path]).is_ok()
+}
+
+fn read_json(path: &Path) -> Option<Value> {
+    serde_json::from_str(&fs::read_to_string(path).ok()?).ok()
 }
 
 fn policy(cwd: &Path) -> Check {

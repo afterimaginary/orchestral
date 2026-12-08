@@ -171,8 +171,46 @@ fn doctor_passes_a_ready_project() {
     assert_eq!(
         statuses,
         json!({"claude": "ok", "auth": "ok", "gh": "ok", "git": "ok", "trust": "ok",
-               "policy": "ok", "hook": "ok", "portless": "ok", "tailscale": "ok"})
+               "policy": "ok", "hook": "ok", "mcp": "ok", "portless": "ok", "tailscale": "ok"})
     );
+}
+
+#[test]
+fn doctor_warns_about_mcp_servers_a_worker_would_be_asked_to_approve() {
+    let repo = Repo::new();
+    repo.write_policy();
+    repo.run(&["init"]);
+    let mcp = |repo: &Repo| repo.doctor().1["mcp"].clone();
+    let put = |path: &str, text: &str| {
+        let path = repo.main.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    };
+    assert_eq!(mcp(&repo), "ok");
+
+    put(".mcp.json", r#"{"mcpServers": {"docs": {}, "db": {}}}"#);
+    let output = repo.run(&["doctor"]);
+    assert!(String::from_utf8_lossy(&output.stdout).contains("db, docs"));
+    assert_eq!(mcp(&repo), "warn");
+
+    // An approval in the main checkout's untracked settings doesn't reach a
+    // worker's worktree, unless `.worktreeinclude` copies it there.
+    put(".gitignore", ".claude/settings.local.json\n");
+    put(
+        ".claude/settings.local.json",
+        r#"{"enableAllProjectMcpServers": true}"#,
+    );
+    assert_eq!(mcp(&repo), "warn");
+    put(".worktreeinclude", ".claude/settings.local.json\n");
+    assert_eq!(mcp(&repo), "ok");
+    fs::remove_file(repo.main.join(".worktreeinclude")).unwrap();
+
+    // Tracked settings reach every worktree; a rejection decides a server too.
+    put(
+        ".claude/settings.json",
+        r#"{"enabledMcpjsonServers": ["docs"], "disabledMcpjsonServers": ["db"]}"#,
+    );
+    assert_eq!(mcp(&repo), "ok");
 }
 
 #[test]
