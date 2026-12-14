@@ -174,22 +174,6 @@ Stubs can't catch a change in Claude Code itself, so `tests/e2e.rs` holds real r
 
 Both clear the caller's Claude Code session variables, so they run as if from a plain terminal.
 
-## How this was built
-
-Orchestral was built the way it asks you to work: the owner decides, agents build, and fresh agents review the work against its issue.
-
-- **The owner** wrote and approved the brief and the plan, made the design decisions, read the review findings and decision records, read the risky code (the worker guard, and anything that touches git or merging), stepped in on anything hard to undo, and decided every merge.
-- **Agents** turned the brief into 4 milestones and 54 issues, wrote most of the code, tests and docs, one PR per change, and reviewed the PRs in a fresh context. Some of that work ran through Orchestral's own fleet.
-
-What the records show, as of December 2026:
-
-- 93 PRs merged, the first on 2 November 2026, and three releases.
-- 82 of those PRs carry a written review with a verdict. In 30, the first review asked for changes before merge. On [#180](https://github.com/afterimaginary/orchestral/pull/180), for example, it found that the worker guard change blocked ordinary comments containing backticks or `$`, and five gaps in what the guard was meant to block.
-- 14 [decision records](docs/decisions/), the first written from tests run before the core was built.
-- 17 bugs in merged code, each filed as an issue labelled `bug` and fixed.
-
-Workers and review agents act through the owner's GitHub login, so issues, PRs and review comments under that account were written by agents unless they say otherwise. Reviews carry a **Verdict** line.
-
 ## Documentation
 
 - [`docs/process/STATE.md`](docs/process/STATE.md): where the project stands and what's next

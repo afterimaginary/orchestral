@@ -18,7 +18,7 @@ v0.2.1 is released. Every part runs end to end, from a brief through planning, r
 
 ## Recently Done
 
-- README: how Orchestral was built and who did what, a diagram of the flow, and the tested Claude Code version explained against the fixtures (#192)
+- README: a diagram of the flow, and the tested Claude Code version explained against the fixtures (#192)
 - The worker guard closes the common ways around it (shell `-c`, `eval`, inline interpreter code, aliases, `--no-verify`, `ORCHESTRAL_WORKER`, REST and GraphQL merges, bodies it can't read), and `known_bypasses_documented` lists what it still can't catch; the README asks for branch protection (#179)
 - `/orchestral:init` sets a project up in one step, `doctor` accepts later Claude Code patch releases, and Orchestral is tested on Claude Code 2.1.327
 - `status` lists open PRs without a worker, with who merges them or `not routed` (#151)
