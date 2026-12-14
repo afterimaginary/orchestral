@@ -12,9 +12,7 @@ A real run, with the waits cut: a worker takes an issue to a reviewed PR. In nor
 
 Running several Claude Code sessions at once makes you the dispatcher. You split the work, start each session, remember which one is waiting on you, check what each PR did, watch the plan's usage limits, and merge. Most of that is bookkeeping, and the rest, the decisions, gets lost in it.
 
-Orchestral does the bookkeeping. One session plans and dispatches, a small binary enforces the limits you set and keeps the fleet moving while you're away, and every question, design choice and merge that's yours to make comes to you in one place, with reminders until you answer. It has taken a project from a brief to a public release: [cc-notify-tts](https://github.com/afterimaginary/cc-notify-tts) was planned and built by an Orchestral fleet.
-
-Orchestral is also built partly by its own fleet. Many of the issues and PRs here were written by its workers and reviewed by fresh subagents, and the `untriaged` issues are follow-ups a worker found along the way, waiting for the owner to accept or close them.
+Orchestral does the bookkeeping. One session plans and dispatches, a small binary enforces the limits you set and keeps the fleet moving while you're away, and every question, design choice and merge that's yours to make comes to you in one place, with reminders until you answer. It has taken a personal prototype to a public release: [cc-notify-tts](https://github.com/afterimaginary/cc-notify-tts) started as a tool for personal use, and an Orchestral fleet planned and built the released plugin.
 
 **Status:** early. Every part runs end to end, from planning through review to merge. Long unattended runs, such as a fleet idling for days, are still being tested ([#2](https://github.com/afterimaginary/orchestral/issues/2), [#44](https://github.com/afterimaginary/orchestral/issues/44)), so stay within reach on a first run.
 
@@ -45,13 +43,15 @@ Nothing is filed until you approve the plan. The first session after an install 
 
 ## How it works
 
+![The flow: you write a brief; the plan of milestones and issues waits for your approval; one worker per issue builds a PR in its own worktree; a fresh agent reviews it; the supervisor merges it once checks pass, after your /approve. The binary enforces the worker cap, plan usage limit and token budget throughout.](docs/flow.svg)
+
 You talk to one Claude Code session, the **orchestrator**. It turns a brief into milestones and GitHub issues, starts a **worker** session for each issue it can work on, and passes messages between you and the workers. Each worker works in its own git worktree (with the ignored files your `.worktreeinclude` lists, such as `.env`), opens a PR, has it reviewed by a fresh subagent, and marks it ready. A background **supervisor** process watches the workers and GitHub, wakes the orchestrator when something happens, and merges PRs once they've been approved and every check passes.
 
 Claude decides and the binary enforces: the `orchestral` binary refuses anything that breaks your policy, such as going past the worker cap, the plan's usage limit or the fleet's token budget, and workers are blocked from merging, approving or pushing to `main`. That guard catches mistakes, not a determined session, so turn on branch protection too (see [`SECURITY.md`](SECURITY.md)).
 
 ## Requirements
 
-- macOS or Linux, with Claude Code logged in (`claude auth status`). Orchestral is tested on Claude Code 2.1.327, and `doctor` warns on older versions or a different minor release.
+- macOS or Linux, with Claude Code logged in (`claude auth status`). Orchestral is tested on Claude Code 2.1.327, the last version `make e2e` passed on, and `doctor` warns on older versions or a different minor release.
 - The GitHub CLI, logged in (`gh auth status`), and a project on GitHub whose default branch is `main` ([#178](https://github.com/afterimaginary/orchestral/issues/178) tracks other names)
 - Rust 1.89 or later, to build the binary when the plugin is installed
 - Optional, for PR previews you can open from other devices: `portless` and Tailscale
@@ -165,7 +165,7 @@ git config core.hooksPath .githooks
 | `make e2e`     | Real runs against the installed, logged-in `claude`. Never part of `verify` or CI.         |
 | `make sandbox` | A real worker on an issue in the sandbox repository.                                       |
 
-Integration tests run offline: `tests/common/mod.rs` puts stub `claude`, `gh`, `portless` and `tailscale` scripts on `PATH`, which record their calls and reply with canned output. Output captured from Claude Code is kept under `tests/fixtures/claude/<version>/`.
+Integration tests run offline: `tests/common/mod.rs` puts stub `claude`, `gh`, `portless` and `tailscale` scripts on `PATH`, which record their calls and reply with canned output. Output captured from Claude Code is kept under `tests/fixtures/claude/<version>/`, named for the version it was captured from (2.1.314). `make e2e` rereads each format on the installed version, which is how the tested version moves forward.
 
 Stubs can't catch a change in Claude Code itself, so `tests/e2e.rs` holds real runs, ignored by `cargo test`:
 
