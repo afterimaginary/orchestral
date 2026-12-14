@@ -4,7 +4,7 @@
 
 ## Where We Are
 
-v0.2.1 is released. Every part runs end to end, from a brief through planning, review and merge, and an Orchestral fleet took [cc-notify-tts](https://github.com/afterimaginary/cc-notify-tts) from a brief to a public release. What's left is testing long unattended runs, such as a fleet idling for days.
+v0.2.1 is released. Every part runs end to end, from a brief through planning, review and merge, and an Orchestral fleet took [cc-notify-tts](https://github.com/afterimaginary/cc-notify-tts) from an earlier personal prototype to a public release. What's left is testing long unattended runs, such as a fleet idling for days.
 
 ## Features
 
