@@ -21,6 +21,7 @@ A verdict holds only for the commit it names, and a merge needs a pass at the he
 - A re-review covers only what changed since the last commit a reviewer saw, and whether that resolves the earlier findings.
 - A pass carries to a new head without a re-review only after an existing pass, in two cases: a merge from `main` without conflicts that leaves the PR's own diff the same, and a minor fix that adds no new risk on a PR the orchestrator told the worker is routed to the owner. For the fix, the worker reruns the affected checks and says in a PR comment what no reviewer has seen. A fix after a failed review always gets a re-review.
 - The orchestrator tells a worker right away when its PR is routed to the owner. Before it moves a PR to the supervisor's route, it tells the worker the owner's-route exceptions no longer apply, and has a fresh subagent review any changes no reviewer has seen and any findings the worker declined itself, routing the PR only once that review has passed at its head.
+- The worker prompt says it decides when a PR is reviewed or re-reviewed, who may decline a finding, when to stop and who merges, even where the project's instructions differ, so projects don't have to mention Orchestral. The project's instructions still decide what a review checks and which findings need a fix.
 - Orchestral's gate is unchanged: a verdict holds only for its exact head, a merge needs a recorded pass, and two failed reviews block the issue.
 
 ## Alternatives Considered

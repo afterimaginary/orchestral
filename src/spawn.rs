@@ -1059,6 +1059,7 @@ mod tests {
                 "covers only what changed since the last reviewed commit and whether that resolves the earlier findings. Give it that commit and those findings as well.",
                 "on a PR your orchestrator said is routed to the owner: rerun the checks it affects, say in a PR comment what no reviewer has seen, and record the pass at the new head.",
                 "A merge from `main` without conflicts that leaves the PR's own diff the same needs no re-review either",
+                "This prompt decides when a PR is reviewed or re-reviewed, who may decline a finding, when to stop and who merges, even if the project's instructions differ.",
             ] {
                 assert!(worker.contains(rule), "{rule}\n\n{worker}");
             }
