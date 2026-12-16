@@ -1054,6 +1054,7 @@ mod tests {
 
             for rule in [
                 "The project's instructions decide which findings need a fix. Without any, those are unmet acceptance criteria, crossed non-goals and defects that would fail in normal use.",
+                "A finding that needs a fix fails the review, unless it's wrong. On a PR your orchestrator said is routed to the owner, you may decline it by saying why in a PR comment. On any other, give a fresh subagent your evidence, and decline it only if that subagent agrees it's wrong.",
                 "Leave optional improvements out of the PR, and add them and the findings you decline to Findings as `[pending]`.",
                 "covers only what changed since the last commit a reviewer saw and whether that resolves the earlier findings. Give it that commit and those findings as well.",
                 "on a PR your orchestrator said is routed to the owner: rerun the checks it affects, say in a PR comment what no reviewer has seen, and record the pass at the new head.",
