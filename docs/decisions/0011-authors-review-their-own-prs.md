@@ -5,6 +5,8 @@ status: accepted
 
 # ADR-0011: Authors review their own PRs
 
+ADR-0015 changes what the review checks and which findings the worker fixes.
+
 ## Context
 
 #37 gave every PR a separate reviewer session, started by the orchestrator and counted against the policy's `workers` cap. An author keeps its slot until its PR merges or is blocked, so when every slot holds an author with a ready PR, no reviewer can start and nothing can merge. A sandbox run with `workers: 2` hit exactly that (#100).

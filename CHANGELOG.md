@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Workers and review
+
+- Workers review a PR the way the project's own instructions say, below the policy's `review_command` and above the built-in check, and every PR still gets at least one review (ADR-0015).
+- The project's instructions decide which findings need a fix. A review that passes with minor findings ends there, and optional improvements go to Findings as `[pending]`.
+- A re-review covers only what changed since the last reviewed commit. A clean merge from `main`, or a minor fix on a PR routed to the owner, keeps the pass without a re-review.
+
 ## 0.2.1 (2026-12-02)
 
 ### Worker guard
