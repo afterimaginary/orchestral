@@ -1055,11 +1055,10 @@ mod tests {
             for rule in [
                 "The project's instructions decide which findings need a fix. Without any, those are unmet acceptance criteria, crossed non-goals and defects that would fail in normal use.",
                 "A finding that needs a fix fails the review, unless it's wrong. If you believe one is wrong and your orchestrator said the PR is routed to the owner, you may decline it by posting your evidence in a PR comment. On any other PR, decline it only if a fresh subagent examines your evidence and agrees it's wrong.",
-                "After every review, add the findings you decline and any optional improvements to Findings as `[pending]`, and don't make the optional improvements in this PR. Then record the verdict",
-                "covers only what changed since the last commit a reviewer saw and whether that resolves the earlier findings. Give it that commit and those findings as well.",
+                "After every review, add every finding you decline and any optional improvements to Findings as `[pending]`, and don't make the optional improvements in this PR. Then record the verdict",
+                "covers only what changed since the last reviewed commit and whether that resolves the earlier findings. Give it that commit and those findings as well.",
                 "on a PR your orchestrator said is routed to the owner: rerun the checks it affects, say in a PR comment what no reviewer has seen, and record the pass at the new head.",
-                "A merge from `main` without conflicts, which leaves the PR's own diff the same, needs no re-review either",
-                "A fix after a failed review always gets a re-review.",
+                "A merge from `main` without conflicts that leaves the PR's own diff the same needs no re-review either",
             ] {
                 assert!(worker.contains(rule), "{rule}\n\n{worker}");
             }
