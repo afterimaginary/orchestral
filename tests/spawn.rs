@@ -356,7 +356,7 @@ fn the_worker_gets_its_own_settings_and_prompt() {
         "{prompt}"
     );
     assert!(
-        prompt.contains("' review <pr> --pass --sha <head>`"),
+        prompt.contains("' review <pr> --pass --sha <reviewed head>`"),
         "{prompt}"
     );
 }

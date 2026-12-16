@@ -733,9 +733,38 @@ fn plugin_ids() -> Result<Vec<String>, Failure> {
         .collect())
 }
 
-/// What a review checks when the policy has no `review_command`.
+/// What a review checks when neither the policy's `review_command` nor the
+/// project's own instructions say.
 const DEFAULT_REVIEW: &str =
     "Check that the PR meets the issue's acceptance criteria and keeps to its non-goals.";
+
+/// Asked of every review the worker briefs itself.
+const REALISTIC: &str = "Flag realistic failures in normal use, not speculative hardening.";
+
+/// What the worker tells its review subagent to check: the policy's
+/// `review_command` when set, over the project's instructions, or else the
+/// project's instructions, falling back to `DEFAULT_REVIEW`. The prompt
+/// names only the source that applies, so the worker never has to choose.
+fn worker_review(review_command: Option<&str>) -> String {
+    match review_command {
+        Some(command) => format!(
+            "\"{command} {REALISTIC}\", which replaces what this project's instructions say a review checks."
+        ),
+        None => format!(
+            "what this project's instructions say a PR review checks, at the lightest level they define if they would skip review, or without any, \"{DEFAULT_REVIEW} {REALISTIC}\""
+        ),
+    }
+}
+
+/// What a reviewer checks, in the same order as `worker_review`.
+fn reviewer_review(review_command: Option<&str>) -> String {
+    match review_command {
+        Some(command) => command.to_owned(),
+        None => format!(
+            "Review the PR as this project's instructions say to review one. Without any: {DEFAULT_REVIEW}"
+        ),
+    }
+}
 
 /// The worker's prompt. `takes_over` is the PR a worker carries on, which
 /// adds how to take it over. `proposal` marks a worker starting on a design
@@ -776,7 +805,7 @@ fn worker_prompt(
         .replace("{{screenshots}}", &screenshots)
         .replace(
             "{{review}}",
-            settings.review_command.as_deref().unwrap_or(DEFAULT_REVIEW),
+            &worker_review(settings.review_command.as_deref()),
         )
         .replace("{{issue}}", &issue.to_string())
         .replace(
@@ -807,12 +836,12 @@ fn reviewer_prompt(
     review_command: Option<&str>,
     orchestral: &Path,
 ) -> String {
-    let review = review_command.unwrap_or(DEFAULT_REVIEW);
+    let review = reviewer_review(review_command);
     include_str!("prompts/reviewer.md")
         .replace("{{name}}", name)
         .replace("{{issue}}", &issue.to_string())
         .replace("{{pr}}", &pr.to_string())
-        .replace("{{review}}", review)
+        .replace("{{review}}", &review)
         .replace(
             "{{orchestral}}",
             &shell_quote(&orchestral.display().to_string()),
@@ -975,8 +1004,66 @@ mod tests {
         assert!(reviewer.contains(ask), "{reviewer}");
         // A worker blocked after its rounds passes both on, for the owner.
         assert!(worker.contains(
-            "stop and tell your orchestrator which acceptance criteria the last review found unmet and the fix it suggested"
+            "stop and tell your orchestrator which findings still need a fix, including any unmet acceptance criteria, and the fix the reviewer suggested"
         ));
+    }
+
+    fn reviewer_with(review_command: Option<&str>) -> String {
+        reviewer_prompt(
+            "review-40",
+            12,
+            40,
+            review_command,
+            Path::new("/opt/orchestral"),
+        )
+    }
+
+    #[test]
+    fn without_a_review_command_the_project_decides_the_review_with_a_built_in_fallback() {
+        let worker = prompt_with(&settings("")).replace("\n  ", " ");
+        let reviewer = reviewer_with(None);
+
+        assert!(worker.contains(
+            "what to check: what this project's instructions say a PR review checks, at the lightest level they define if they would skip review, or without any, \"Check that the PR meets the issue's acceptance criteria and keeps to its non-goals. Flag realistic"
+        ), "{worker}");
+        assert!(worker.contains("Every PR gets at least one review"));
+        assert!(!worker.contains("which replaces what"));
+        assert!(reviewer.contains(
+            "- Review the PR as this project's instructions say to review one. Without any: Check that the PR meets"
+        ), "{reviewer}");
+    }
+
+    #[test]
+    fn a_review_command_replaces_the_projects_review_instructions() {
+        let worker = prompt_with(&settings("review_command: Run /refine.\n")).replace("\n  ", " ");
+        let reviewer = reviewer_with(Some("Run /refine."));
+
+        assert!(worker.contains(
+            "what to check: \"Run /refine. Flag realistic failures in normal use, not speculative hardening.\", which replaces what this project's instructions say a review checks."
+        ), "{worker}");
+        assert!(!worker.contains("lightest level"));
+        assert!(!worker.contains(DEFAULT_REVIEW));
+        assert!(reviewer.contains("- Run /refine.\n"));
+        assert!(!reviewer.contains("project's instructions"));
+    }
+
+    #[test]
+    fn the_worker_fixes_only_what_needs_it_and_reviews_again_only_what_changed() {
+        for review_command in ["", "review_command: Run /refine.\n"] {
+            let worker = prompt_with(&settings(review_command)).replace("\n  ", " ");
+
+            for rule in [
+                "The project's instructions decide which findings need a fix. Without any, those are unmet acceptance criteria, crossed non-goals and defects that would fail in normal use.",
+                "A finding that needs a fix fails the review, unless it's wrong. If you believe one is wrong and your orchestrator said the PR is routed to the owner, you may decline it by posting your evidence in a PR comment. On any other PR, decline it only if a fresh subagent examines your evidence and agrees it's wrong.",
+                "After every review, add every finding you decline and any optional improvements to Findings as `[pending]`, and don't make the optional improvements in this PR. Then record the verdict",
+                "covers only what changed since the last reviewed commit and whether that resolves the earlier findings. Give it that commit and those findings as well.",
+                "on a PR your orchestrator said is routed to the owner: rerun the checks it affects, say in a PR comment what no reviewer has seen, and record the pass at the new head.",
+                "A merge from `main` without conflicts that leaves the PR's own diff the same needs no re-review either",
+                "This prompt decides when a PR is reviewed or re-reviewed, who may decline a finding, when to stop and who merges, even if the project's instructions differ.",
+            ] {
+                assert!(worker.contains(rule), "{rule}\n\n{worker}");
+            }
+        }
     }
 
     #[test]
