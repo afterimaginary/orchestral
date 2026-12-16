@@ -7,6 +7,7 @@
 - Workers review a PR the way the project's own instructions say, below the policy's `review_command` and above the built-in check, and every PR still gets at least one review (ADR-0015).
 - The project's instructions decide which findings need a fix. A review that passes with minor findings ends there, and optional improvements go to Findings as `[pending]`.
 - A re-review covers only what changed since the last reviewed commit. A clean merge from `main`, or a minor fix on a PR routed to the owner, lets the worker record the pass again without a re-review.
+- A worker declines a finding it must fix only by saying why in a PR comment on a PR routed to the owner, or elsewhere when a fresh subagent agrees the finding is wrong.
 
 ## 0.2.1 (2026-12-02)
 
