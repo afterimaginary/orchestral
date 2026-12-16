@@ -748,7 +748,7 @@ const REALISTIC: &str = "Flag realistic failures in normal use, not speculative 
 fn worker_review(review_command: Option<&str>) -> String {
     match review_command {
         Some(command) => format!(
-            "\"{command} {REALISTIC}\", which replaces any review instructions this project has."
+            "\"{command} {REALISTIC}\", which replaces what this project's instructions say a review checks."
         ),
         None => format!(
             "what this project's instructions say a PR review checks, at the lightest level they define if they would skip review, or without any, \"{DEFAULT_REVIEW} {REALISTIC}\""
@@ -1027,7 +1027,7 @@ mod tests {
             "what to check: what this project's instructions say a PR review checks, at the lightest level they define if they would skip review, or without any, \"Check that the PR meets the issue's acceptance criteria and keeps to its non-goals. Flag realistic"
         ), "{worker}");
         assert!(worker.contains("Every PR gets at least one review"));
-        assert!(!worker.contains("replaces any review instructions"));
+        assert!(!worker.contains("which replaces what"));
         assert!(reviewer.contains(
             "- Review the PR as this project's instructions say to review one. Without any: Check that the PR meets"
         ), "{reviewer}");
@@ -1039,7 +1039,7 @@ mod tests {
         let reviewer = reviewer_with(Some("Run /refine."));
 
         assert!(worker.contains(
-            "what to check: \"Run /refine. Flag realistic failures in normal use, not speculative hardening.\", which replaces any review instructions this project has."
+            "what to check: \"Run /refine. Flag realistic failures in normal use, not speculative hardening.\", which replaces what this project's instructions say a review checks."
         ), "{worker}");
         assert!(!worker.contains("lightest level"));
         assert!(!worker.contains(DEFAULT_REVIEW));
@@ -1055,7 +1055,7 @@ mod tests {
             for rule in [
                 "The project's instructions decide which findings need a fix. Without any, those are unmet acceptance criteria, crossed non-goals and defects that would fail in normal use.",
                 "A finding that needs a fix fails the review, unless it's wrong. On a PR your orchestrator said is routed to the owner, you may decline it by saying why in a PR comment. On any other, give a fresh subagent your evidence, and decline it only if that subagent agrees it's wrong.",
-                "Leave optional improvements out of the PR, and add them and the findings you decline to Findings as `[pending]`.",
+                "leave optional improvements out of the PR, add them and the findings you decline to Findings as `[pending]`, and then record",
                 "covers only what changed since the last commit a reviewer saw and whether that resolves the earlier findings. Give it that commit and those findings as well.",
                 "on a PR your orchestrator said is routed to the owner: rerun the checks it affects, say in a PR comment what no reviewer has seen, and record the pass at the new head.",
                 "A merge from `main` without conflicts, which leaves the PR's own diff the same, needs no re-review either",
